@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, onUnauthenticated, type User } from './api';
 import { useRoute } from './router';
-import { ComingSoon, Layout } from './components/Layout';
+import { Layout } from './components/Layout';
 import { LoginPage, SetupPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
 import { ActivityPage } from './pages/ActivityPage';
@@ -11,6 +11,7 @@ import { AppDetailPage, NewAppPage } from './pages/AppDetailPages';
 import { CertificatesPage, NewSitePage, SiteDetailPage, SitesPage } from './pages/SitesPages';
 import { ConnectionFormPage, DatabasesPage, ExplorerPage } from './pages/DatabasesPages';
 import { FilesPage } from './pages/FilesPage';
+import { TerminalPage } from './pages/TerminalPage';
 import { BackupsPage, DestinationFormPage, PlanDetailPage, PlanFormPage } from './pages/BackupsPages';
 
 type State =
@@ -114,10 +115,9 @@ function Page({ path, user, onHost, navigate }: { path: string; user: User; onHo
     return <AppDetailPage key={path} owner={m[1] as 'root' | 'apps'} name={name} navigate={navigate} />;
   }
   if (path === '/files' || path.startsWith('/files/')) return <FilesPage path={path} navigate={navigate} />;
+  if (path === '/terminal') return <TerminalPage />;
   if (path.startsWith('/activity')) return <ActivityPage />;
   if (path.startsWith('/settings')) return <SettingsPage user={user} />;
-  if (path.startsWith('/deployments'))
-    return <ComingSoon title="Deployments" phase={2}>Deploy from a Git branch with deploy keys, dependency install, build steps, release history and rollback. Coming in v0.4.</ComingSoon>;
   if (path === '/sites' || path === '/sites/') return <SitesPage navigate={navigate} />;
   if (path === '/sites/new') return <NewSitePage navigate={navigate} />;
   const sm = /^\/sites\/([a-z][a-z0-9-]*)$/.exec(path);

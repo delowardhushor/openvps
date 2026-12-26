@@ -58,6 +58,23 @@ export interface Config {
     /** Node.js binaries offered as app runtimes (if present and runnable by the apps user). */
     runtimeCandidates: string[];
   };
+  /** Web terminal: a shell as the apps user (never root). */
+  terminal: {
+    enabled: boolean;
+    /** A terminal with no typing and no output for this long is closed. */
+    idleMinutes: number;
+  };
+  /** Git deployments (read by the agent and the panel). */
+  deploy: {
+    /** One folder per deployed app, with its releases. Must be inside apps.allowedRoots. */
+    dir: string;
+    /** Releases kept for rollback. */
+    keepReleases: number;
+    /** A fetch or build taking longer than this is stopped. */
+    timeoutMinutes: number;
+    /** Accept a folder on this server as a repository. For tests; leave false. */
+    allowLocalRepos: boolean;
+  };
   /** Domains, Nginx and certificates (read by the agent). */
   sites: {
     nginxBin: string;
@@ -150,6 +167,13 @@ function defaults(dev: boolean): Omit<Config, 'source'> {
       service: dev ? null : 'openvps-apps.service',
       specDir: dev ? resolve(process.cwd(), '.data', 'agent-specs') : '/var/lib/openvps-agent/apps',
       runtimeCandidates: ['/usr/bin/node', '/usr/local/bin/node', '/opt/openvps/node/bin/node'],
+    },
+    terminal: { enabled: true, idleMinutes: 30 },
+    deploy: {
+      dir: dev ? resolve(process.cwd(), '.data', 'apps', '_deploy') : '/srv/apps/_deploy',
+      keepReleases: 3,
+      timeoutMinutes: 20,
+      allowLocalRepos: false,
     },
     sites: {
       nginxBin: '/usr/sbin/nginx',
@@ -286,6 +310,15 @@ export function validate(c: Omit<Config, 'source'>): void {
     throw new ConfigError('apps.runtimeCandidates must list at most 16 paths');
   }
   for (const r of c.apps.runtimeCandidates) abs('apps.runtimeCandidates[]', r);
+  bool('terminal.enabled', c.terminal.enabled);
+  int('terminal.idleMinutes', c.terminal.idleMinutes, 1, 24 * 60);
+  abs('deploy.dir', c.deploy.dir);
+  // Being inside apps.allowedRoots is enforced when an app is started, so that a server with
+  // its own list of roots keeps booting after an upgrade.
+  if (/\s/.test(c.deploy.dir)) throw new ConfigError('deploy.dir must not contain spaces');
+  int('deploy.keepReleases', c.deploy.keepReleases, 1, 20);
+  int('deploy.timeoutMinutes', c.deploy.timeoutMinutes, 1, 120);
+  bool('deploy.allowLocalRepos', c.deploy.allowLocalRepos);
   for (const k of ['nginxBin', 'nginxConf', 'sitesAvailable', 'sitesEnabled', 'confD', 'letsencryptDir', 'acmeRoot'] as const) {
     abs(`sites.${k}`, c.sites[k]);
   }

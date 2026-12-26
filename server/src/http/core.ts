@@ -38,6 +38,8 @@ export interface RouteOptions {
   auth?: boolean;
   /** Parse a JSON request body. Default true for POST/PUT/PATCH/DELETE. */
   body?: boolean;
+  /** Require the CSRF header on changes. Default true; false only for signed webhooks. */
+  csrf?: boolean;
   /** Largest JSON body in bytes (default MAX_BODY_BYTES). */
   bodyLimit?: number;
 }
@@ -46,7 +48,7 @@ interface Route {
   method: string;
   parts: string[];
   handler: Handler;
-  opts: Required<Omit<RouteOptions, 'bodyLimit'>> & { bodyLimit: number };
+  opts: Required<RouteOptions>;
 }
 
 export class Router {
@@ -58,7 +60,7 @@ export class Router {
       method: m,
       parts: pattern.split('/').filter(Boolean),
       handler,
-      opts: { auth: opts.auth ?? true, body: opts.body ?? !['GET', 'HEAD'].includes(m), bodyLimit: opts.bodyLimit ?? MAX_BODY_BYTES },
+      opts: { auth: opts.auth ?? true, csrf: opts.csrf ?? true, body: opts.body ?? !['GET', 'HEAD'].includes(m), bodyLimit: opts.bodyLimit ?? MAX_BODY_BYTES },
     });
   }
 
@@ -132,7 +134,8 @@ export function serializeCookie(name: string, value: string, o: CookieOpts): str
 
 export const MAX_BODY_BYTES = 32 * 1024;
 
-export async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
+/** The request body as bytes, up to `limit`. */
+export async function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const len = Number(req.headers['content-length'] ?? 0);
   if (len > limit) throw new HttpError(413, 'payload_too_large', 'Request body is too large.');
   const chunks: Buffer[] = [];
@@ -148,11 +151,16 @@ export async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES)
   } finally {
     clearTimeout(timer);
   }
-  if (size === 0) return {};
+  return Buffer.concat(chunks);
+}
+
+export async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
+  const raw = await readRawBody(req, limit);
+  if (raw.length === 0) return {};
   const ct = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
   if (ct !== 'application/json') throw new HttpError(415, 'unsupported_media_type', 'Use Content-Type: application/json.');
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(raw.toString('utf8'));
   } catch {
     throw new HttpError(400, 'invalid_json', 'Request body is not valid JSON.');
   }

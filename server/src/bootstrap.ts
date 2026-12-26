@@ -5,6 +5,7 @@ import { Audit } from './audit.ts';
 import { Users } from './auth/users.ts';
 import { Sessions } from './auth/sessions.ts';
 import { RateLimiter } from './auth/ratelimit.ts';
+import { IpAllowlist } from './auth/ip-allowlist.ts';
 import { MetricsCollector, hostInfo, type Sources } from './metrics/collector.ts';
 import { runAllowed, type Runner } from './system/exec.ts';
 import type { AppContext } from './context.ts';
@@ -14,6 +15,9 @@ import { SitesStore } from './sites-store.ts';
 import { SecretBox } from './secretbox.ts';
 import { BackupsStore } from './backups-store.ts';
 import { BackupService } from './backups.ts';
+import { DeploysStore } from './deploys-store.ts';
+import { DeployService } from './deploys.ts';
+import { TerminalService } from './terminals.ts';
 import { MongoStore } from './mongo-store.ts';
 import { MongoPool } from './mongo/pool.ts';
 import { mkdirSync } from 'node:fs';
@@ -42,23 +46,30 @@ export async function bootstrap(config: Config, opts: BootstrapOptions = {}): Pr
   const box = secrets(config.dataDir);
   const audit = new Audit(db);
   const agent = opts.agent ?? new AgentClient(config.agent.socket);
+  const apps = new AppsStore(db, box);
+  const sessions = new Sessions(db, {
+    idleMs: config.session.idleMinutes * 60_000,
+    absoluteMs: config.session.absoluteHours * 3_600_000,
+  });
+  const ipAllowlist = new IpAllowlist(db);
   return {
     config,
     db,
     log,
     audit,
     users: new Users(db),
-    sessions: new Sessions(db, {
-      idleMs: config.session.idleMinutes * 60_000,
-      absoluteMs: config.session.absoluteHours * 3_600_000,
-    }),
+    sessions,
     loginLimiter: new RateLimiter(a.ipAttemptsPerWindow, a.ipWindowMinutes * 60_000),
     setupLimiter: new RateLimiter(10, 15 * 60_000),
+    ipAllowlist,
+    terminals: new TerminalService({ agent, audit, sessions, allowlist: ipAllowlist, idleMinutes: config.terminal.idleMinutes }),
     metrics: new MetricsCollector({ ...config.metrics, sources: opts.metricsSources }),
     host: await hostInfo(opts.metricsSources),
     run: opts.run ?? runAllowed,
     agent,
-    apps: new AppsStore(db, box),
+    apps,
+    deploys: new DeployService({ agent, audit, log, store: new DeploysStore(db, box), apps, dir: config.deploy.dir }),
+    hookLimiter: new RateLimiter(120, 60_000),
     sites: new SitesStore(db),
     backups: new BackupService({ agent, audit, log, store: new BackupsStore(db, box) }),
     mongo: new MongoStore(db, box),

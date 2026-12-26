@@ -152,4 +152,39 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: 'git-deployments',
+    sql: `
+      CREATE TABLE app_deploys (
+        app            TEXT PRIMARY KEY,
+        settings       TEXT NOT NULL,              -- JSON BuildSettings
+        key_sealed     TEXT NOT NULL,              -- AES-256-GCM sealed private deploy key
+        public_key     TEXT NOT NULL,
+        hook_id        TEXT NOT NULL UNIQUE,
+        secret_sealed  TEXT NOT NULL,              -- AES-256-GCM sealed webhook secret
+        auto           INTEGER NOT NULL DEFAULT 1,
+        created_at     INTEGER NOT NULL,
+        updated_at     INTEGER NOT NULL
+      );
+
+      CREATE TABLE deployments (
+        id           INTEGER PRIMARY KEY,
+        app          TEXT NOT NULL,
+        trigger      TEXT NOT NULL CHECK (trigger IN ('manual', 'webhook', 'rollback')),
+        job_id       TEXT,
+        status       TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'rolled_back')),
+        release      TEXT,
+        commit_sha   TEXT,
+        subject      TEXT,
+        step         TEXT,
+        message      TEXT,
+        log          TEXT,
+        actor        TEXT,
+        started_at   INTEGER NOT NULL,
+        finished_at  INTEGER
+      );
+      CREATE INDEX deployments_app ON deployments(app, id);
+    `,
+  },
 ];

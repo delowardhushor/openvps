@@ -15,6 +15,7 @@ import {
   type Pm2Status,
   type ProcessInfo,
 } from '../agent/spec.ts';
+import { parseBuildSettings, type BuildSettings } from '../agent/deploy-spec.ts';
 import type { AppContext } from '../context.ts';
 
 const STATUS_BY_CODE: Record<string, number> = {
@@ -116,6 +117,9 @@ export function registerAppRoutes(r: Router, app: AppContext): void {
   const applyApp = (spec: AppSpec, env: Record<string, string>, start: boolean) =>
     call<ProcessInfo | null>({ action: 'app.apply', params: { spec, env, start } });
 
+  /** A Git application that has never deployed has no code yet: changes are only stored. */
+  const awaitingFirstDeploy = (name: string) => !app.apps.get(name)?.lastAppliedAt && !!app.deploys.store.get(name);
+
   // ---- Agent and processes -------------------------------------------------
 
   r.get('/api/agent', async () => {
@@ -210,17 +214,27 @@ export function registerAppRoutes(r: Router, app: AppContext): void {
     const b = obj(ctx.body);
     let spec: AppSpec;
     let env: Record<string, string>;
+    let git: BuildSettings | null = null;
     try {
-      spec = parseAppSpec(b.spec);
+      // With Git, the code arrives with the first deployment and runs from its release folder.
+      const raw = b.git ? { ...obj(b.spec), cwd: app.deploys.appCwd(String(obj(b.spec).name)) } : b.spec;
+      if (b.git) git = parseBuildSettings(b.git, app.config.deploy.allowLocalRepos);
+      spec = parseAppSpec(raw);
       env = parseEnv(b.env);
     } catch (e) {
       agentError(e);
     }
-    const start = b.start !== false;
+    const start = !git && b.start !== false;
     if (app.apps.get(spec.name)) throw new HttpError(409, 'conflict', `An application named "${spec.name}" already exists.`, { field: 'name' });
     const existing = await call<ListResult>({ action: 'pm2.list', params: { owner: 'apps' } });
     if (existing.processes.some((p) => p.name === spec.name)) {
       throw new HttpError(409, 'conflict', `A PM2 process named "${spec.name}" already exists for the apps user.`, { field: 'name' });
+    }
+    if (git) {
+      const record = app.apps.create(spec, env, false);
+      app.deploys.store.save(spec.name, git, b.auto !== false);
+      audit(ctx, 'app.create', spec.name, 'success', { source: 'git', branch: git.branch, envKeys: Object.keys(env) });
+      return { app: record, process: null };
     }
     // The agent validates paths and runtime (and starts the app) before anything is stored.
     const proc = await audited(ctx, 'app.create', spec.name, { start, envKeys: Object.keys(env) }, () => applyApp(spec, env, start));
@@ -239,9 +253,9 @@ export function registerAppRoutes(r: Router, app: AppContext): void {
     } catch (e) {
       agentError(e);
     }
-    const restart = b.restart !== false;
+    const restart = b.restart !== false && !awaitingFirstDeploy(name);
     const env = app.apps.env(name);
-    const proc = await audited(ctx, 'app.update', name, { restart }, () => applyApp(spec, env, restart));
+    const proc = awaitingFirstDeploy(name) ? null : await audited(ctx, 'app.update', name, { restart }, () => applyApp(spec, env, restart));
     return { app: app.apps.update(name, spec, env, restart), process: proc };
   });
 
@@ -265,7 +279,7 @@ export function registerAppRoutes(r: Router, app: AppContext): void {
     } catch (e) {
       agentError(e);
     }
-    const restart = b.restart !== false;
+    const restart = b.restart !== false && !awaitingFirstDeploy(name);
     const details = { restart, set: Object.keys(set), unset };
     const proc = restart ? await audited(ctx, 'app.env_update', name, details, () => applyApp(current.spec, env, true)) : null;
     if (!restart) audit(ctx, 'app.env_update', name, 'success', details);
@@ -277,6 +291,7 @@ export function registerAppRoutes(r: Router, app: AppContext): void {
     if (!app.apps.get(name)) throw new HttpError(404, 'not_found', 'Application not found.');
     await audited(ctx, 'app.delete', name, {}, () => call({ action: 'app.remove', params: { name } }));
     app.apps.delete(name);
+    app.deploys.store.remove(name);
     return { ok: true };
   });
 }

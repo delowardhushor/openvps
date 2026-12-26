@@ -258,6 +258,30 @@ provision_mongodb() {
   fi
 }
 
+# Programs used by Git deployments and the web terminal.
+provision_tools() {
+  local missing=()
+  command -v git >/dev/null 2>&1 || missing+=(git)
+  command -v ssh >/dev/null 2>&1 || missing+=(openssh-client)
+  command -v python3 >/dev/null 2>&1 || missing+=(python3)
+  if ((${#missing[@]})); then
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}" >/dev/null 2>&1; then
+      ok "Installed ${missing[*]}"
+    else
+      warn "Could not install ${missing[*]}: Git deployments or the terminal won't work until you do (sudo apt install ${missing[*]})"
+    fi
+  fi
+  # Releases of deployed apps. Created as the apps user: it can write in $APPS_ROOT, so root must
+  # not follow whatever might be there.
+  if ! runuser -u "$APPS_USER" -- mkdir -p "$APPS_ROOT/_deploy" 2>/dev/null; then
+    if [[ ! -e "$APPS_ROOT/_deploy" && ! -L "$APPS_ROOT/_deploy" ]]; then
+      install -d -m 0755 -o "$APPS_USER" -g "$APPS_USER" "$APPS_ROOT/_deploy"
+    else
+      warn "$APPS_ROOT/_deploy is not a folder the apps user can use: Git deployments will fail"
+    fi
+  fi
+}
+
 provision_backups() {
   # Local backups hold database dumps and app files: root only.
   install -d -m 0700 -o root -g root "$BACKUP_DIR"
@@ -282,6 +306,7 @@ main_provision() {
   provision_pm2 || HAVE_PM2=0
   detect_root_pm2
   provision_sites
+  provision_tools
   provision_backups
   install_units
   ok "Applications, sites and backups are ready"

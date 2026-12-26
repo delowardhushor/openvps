@@ -588,3 +588,7 @@ fieldset.field legend { font-weight: 550; margin-bottom: 6px; padding: 0; }
 @media (max-width: 720px) {
   .fm-uploads { right: 8px; bottom: 8px; width: calc(100vw - 16px); }
 }
+.copy-line { display: block; padding: 6px 9px; margin: 0 0 10px; background: var(--surface-2); border-radius: 6px; overflow-wrap: anywhere; user-select: all; }
+.terminal-gate { max-width: 420px; }
+.terminal-box { height: calc(100vh - 220px); min-height: 320px; padding: 8px; border-radius: 8px; background: #0b0f14; border: 1px solid #1c242f; overflow: hidden; margin-top: 14px; }
+.terminal-empty { display: none; }

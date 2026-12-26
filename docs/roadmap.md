@@ -18,9 +18,12 @@ environment variables, PM2 integration (list, start, stop, restart, reload, stat
 for both root's existing apps and apps run by the unprivileged `ovapps` user, and the privileged
 agent with a narrow, audited action set.
 
-**Next**: Git deployments with repository and branch, per-app deploy keys, dependency
-install, validated build steps (including building React/static sites into their site folder),
-release directories, health check, automatic rollback and deployment history.
+**v0.7 ✅**: [Git deployments](deployments.md) (branch, per-app deploy keys, install, build
+scripts, release folders, health check, rollback, history, push webhooks), a
+[web terminal](terminal.md) as `ovapps`, and an allowed-IP list for the panel.
+
+**Still open**: building React/static sites into their site folder, monorepo subfolders,
+zero-downtime switching.
 
 **Exit criteria:** a user can deploy and manage a Node.js application through the interface.
 

@@ -1,4 +1,4 @@
-import { connect } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import type { Readable } from 'node:stream';
 import type { AgentRequest, AgentResponse } from './agent/spec.ts';
 
@@ -129,10 +129,26 @@ export class AgentClient {
   }
 
   /**
+   * Open a terminal. Resolves once the shell is running: the socket then delivers raw output,
+   * and takes frames (see agent/terminal.ts). Destroy it to close the terminal.
+   */
+  terminal(req: Extract<AgentRequest, { action: 'terminal.open' }>): Promise<Socket> {
+    return this.handOver<unknown>(req, 20_000).then((r) => {
+      r.stream.setTimeout(0);
+      return r.stream;
+    });
+  }
+
+  /**
    * Fetch a file: resolves with the agent's header (name, size, ...) and a paused stream of
    * exactly the file's bytes. Destroy the stream to cancel.
    */
   download<T>(req: Extract<AgentRequest, { action: 'files.download' }>, idleMs = 120_000): Promise<{ result: T; stream: Readable }> {
+    return this.handOver<T>(req, idleMs);
+  }
+
+  /** One JSON answer line, after which the connection carries raw bytes. */
+  private handOver<T>(req: AgentRequest, idleMs: number): Promise<{ result: T; stream: Socket }> {
     return new Promise((resolve, reject) => {
       let head: Buffer = Buffer.alloc(0);
       let settled = false;

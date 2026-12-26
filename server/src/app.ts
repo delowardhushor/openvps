@@ -8,6 +8,9 @@ import { registerSiteRoutes } from './routes/sites.ts';
 import { registerBackupRoutes } from './routes/backups.ts';
 import { registerMongoRoutes } from './routes/mongo.ts';
 import { registerFileRoutes } from './routes/files.ts';
+import { registerSecurityRoutes } from './routes/security.ts';
+import { registerDeployRoutes } from './routes/deploys.ts';
+import { registerTerminalRoutes } from './routes/terminal.ts';
 import type { AppContext } from './context.ts';
 
 /** Header the SPA sends on every state-changing request. See checkCsrf. */
@@ -41,6 +44,12 @@ export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
     if (last && /^[0-9a-fA-F:.]{2,45}$/.test(last)) return last;
   }
   return peer(req);
+}
+
+/** A request made on the server itself, not one relayed by Nginx or another proxy. */
+function isDirectLocal(req: IncomingMessage): boolean {
+  const p = peer(req);
+  return (p === '127.0.0.1' || p === '::1') && !req.headers['x-real-ip'] && !req.headers['x-forwarded-for'];
 }
 
 function isSecure(req: IncomingMessage, app: AppContext): boolean {
@@ -86,7 +95,28 @@ export function createApp(app: AppContext) {
   registerBackupRoutes(router, app);
   registerMongoRoutes(router, app);
   registerFileRoutes(router, app);
+  registerSecurityRoutes(router, app);
+  registerDeployRoutes(router, app);
+  registerTerminalRoutes(router, app);
   const serveStatic = createStaticHandler(app.config.webRoot);
+
+  // One activity-log entry per blocked address per 10 minutes, so a scanner cannot flood the log.
+  const blocked = new Map<string, number>();
+  function refuse(req: IncomingMessage, res: ServerResponse, ip: string, pathname: string): void {
+    const now = Date.now();
+    if (now - (blocked.get(ip) ?? 0) > 600_000) {
+      if (blocked.size >= 1000) blocked.clear();
+      blocked.set(ip, now);
+      app.audit.record({ ip, action: 'security.ip_blocked', outcome: 'failure', details: { path: pathname.slice(0, 100) } });
+    }
+    const message = `Access from your IP address (${ip}) is not allowed.`;
+    res.setHeader('Connection', 'close');
+    if (pathname.startsWith('/api/')) sendJson(res, 403, { error: { code: 'ip_not_allowed', message } });
+    else {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(req.method === 'HEAD' ? undefined : message + '\n');
+    }
+  }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const started = performance.now();
@@ -101,7 +131,22 @@ export function createApp(app: AppContext) {
     }
     const pathname = url.pathname;
 
+    // Checked before anything else is served. The installer and upgrader poll the health
+    // route from the server itself, which stays possible.
+    const ip = clientIp(req, app.config.trustProxy);
+    // Git hosts call the webhook from addresses of their own; it is protected by its signature.
+    const webhook = req.method === 'POST' && /^\/api\/hooks\/[0-9a-f]{32}$/.test(pathname);
+    if (!webhook && !(pathname === '/api/health' && isDirectLocal(req)) && !app.ipAllowlist.allows(ip)) {
+      refuse(req, res, ip, pathname);
+      return;
+    }
+
     if (!pathname.startsWith('/api/') && pathname !== '/api') {
+      // The terminal's renderer (xterm.js) adds its own style elements. Only that page allows it;
+      // scripts stay limited to our own files everywhere.
+      if (pathname === '/terminal') {
+        res.setHeader('Content-Security-Policy', String(res.getHeader('Content-Security-Policy')).replace("style-src 'self'", "style-src 'self' 'unsafe-inline'"));
+      }
       serveStatic(req, res, pathname);
       return;
     }
@@ -113,7 +158,7 @@ export function createApp(app: AppContext) {
       method,
       url,
       params: {},
-      ip: clientIp(req, app.config.trustProxy),
+      ip,
       secure,
       cookies: parseCookies(req.headers.cookie),
       body: undefined,
@@ -131,7 +176,7 @@ export function createApp(app: AppContext) {
       ctx.params = m.params;
 
       const mutating = !['GET', 'HEAD'].includes(method);
-      if (mutating) checkCsrf({ ...ctx, viaProxy: viaProxy(req, app.config.trustProxy) });
+      if (mutating && m.route.opts.csrf) checkCsrf({ ...ctx, viaProxy: viaProxy(req, app.config.trustProxy) });
 
       // Resolve the session on every API request so even public routes (logout) see it.
       const token = ctx.cookies[sessionCookieName(secure)];

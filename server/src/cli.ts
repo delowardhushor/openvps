@@ -8,6 +8,7 @@ import { Audit } from './audit.ts';
 import { checkPasswordPolicy, hashPassword } from './auth/password.ts';
 import { hasSetupToken, issueSetupToken, setupTokenPath } from './auth/setup.ts';
 import { VERSION } from './version.ts';
+import { IpAllowlist, normaliseEntries, normaliseEntry } from './auth/ip-allowlist.ts';
 
 /**
  * Local administration CLI (installed as /usr/local/bin/openvps).
@@ -27,6 +28,10 @@ Commands:
   reset-password <user>     Set a new password (prompts; or --password-stdin) and sign out the user
   unlock <user>             Clear a temporary login lockout
   revoke-sessions [user]    Sign out one user, or everyone when no user is given
+  allow-ip [list]           Show which IP addresses may open the panel
+  allow-ip add <ip|range>   Allow an address or range (the first one turns the restriction on)
+  allow-ip remove <entry>   Remove one entry
+  allow-ip off              Remove the restriction: any address may open the panel
   migrate                   Apply pending database migrations
   check-config              Validate the configuration file
   audit [--limit N]         Print recent audit log entries
@@ -136,6 +141,7 @@ async function main(argv: string[]): Promise<void> {
           `Data directory    ${config.dataDir}`,
           `Database          ${dbPath(config.dataDir)} (schema ${currentSchemaVersion(db)}/${latest})`,
           `Listen            ${config.tls.enabled ? 'https' : 'http'}://${config.listen.host}:${config.listen.port}`,
+          `IP restriction    ${new IpAllowlist(db).entries().join(', ') || 'off'}`,
           `Administrators    ${n}${n === 0 ? '  (setup not completed — run: openvps setup-token)' : ''}`,
           '',
         ].join('\n'),
@@ -197,6 +203,25 @@ async function main(argv: string[]): Promise<void> {
         audit.record({ actor: 'cli', action: 'cli.revoke_sessions', outcome: 'success', details: { revokedCount: n } });
         process.stdout.write(`Signed out ${n} session(s).\n`);
       }
+      return;
+    }
+    case 'allow-ip': {
+      const allowlist = new IpAllowlist(db);
+      const [op = 'list', value] = rest;
+      if (op !== 'list') {
+        let next: string[];
+        if (op === 'off') next = [];
+        else if (op === 'add' && value) next = normaliseEntries([...allowlist.entries(), value]);
+        else if (op === 'remove' && value) {
+          const entry = normaliseEntry(value);
+          next = allowlist.entries().filter((e) => e !== entry);
+          if (next.length === allowlist.entries().length) fail(`Not on the list: ${entry}`);
+        } else fail('Usage: openvps allow-ip [list | add <ip|range> | remove <entry> | off]', 64);
+        allowlist.set(next);
+        audit.record({ actor: 'cli', action: 'cli.ip_allowlist_update', outcome: 'success', details: { entries: next } });
+      }
+      const entries = allowlist.entries();
+      process.stdout.write(entries.length ? `The panel is open only to:\n${entries.map((e) => `  ${e}`).join('\n')}\n` : 'No restriction: any address may open the panel.\n');
       return;
     }
     case 'create-admin': {

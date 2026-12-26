@@ -15,6 +15,7 @@ export function SettingsPage({ user }: { user: User }) {
       <div className="grid-2">
         <div className="col">
           <PasswordForm />
+          <IpAllowlistForm />
         </div>
         <div className="col">
           <SessionList />
@@ -28,6 +29,10 @@ export function SettingsPage({ user }: { user: User }) {
               <dd><code>sudo openvps unlock {user.username}</code></dd>
               <dt>Sign out everyone</dt>
               <dd><code>sudo openvps revoke-sessions</code></dd>
+              <dt>Blocked by the IP restriction</dt>
+              <dd><code>sudo openvps allow-ip add YOUR-IP</code></dd>
+              <dt>Remove the IP restriction</dt>
+              <dd><code>sudo openvps allow-ip off</code></dd>
             </dl>
           </section>
         </div>
@@ -80,6 +85,80 @@ function PasswordForm() {
         {ok && <div className="alert alert-ok" role="status">{ok}</div>}
         <button className="btn btn-primary" disabled={busy || !current || !next || mismatch}>
           {busy ? 'Saving…' : 'Change password'}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function IpAllowlistForm() {
+  const [yourIp, setYourIp] = useState('');
+  const [text, setText] = useState('');
+  const [saved, setSaved] = useState<string[]>([]);
+  const [password, setPassword] = useState('');
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = (r: { entries: string[]; yourIp: string }) => {
+    setSaved(r.entries);
+    setText(r.entries.join('\n'));
+    setYourIp(r.yourIp);
+  };
+  useEffect(() => {
+    api.ipAllowlist().then(show, (e) => setErr(e as ApiError));
+  }, []);
+
+  const lines = text.split(/[\s,]+/).filter(Boolean);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      const r = await api.saveIpAllowlist(lines, password);
+      show(r);
+      setPassword('');
+      setOk(r.entries.length ? 'Saved. Only the listed addresses can open the panel.' : 'Saved. The restriction is off.');
+    } catch (e) {
+      setErr(e as ApiError);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>Allowed IP addresses</h2>
+        <span className={`pill ${saved.length ? 'pill-success' : ''}`}>{saved.length ? 'Restricted' : 'Off'}</span>
+      </div>
+      <p className="muted">
+        When this list has entries, the panel can only be opened from them. Leave it empty to allow any address. Your address
+        is <code>{yourIp || '…'}</code>.
+      </p>
+      <form onSubmit={submit}>
+        <div className={`field ${err?.field === 'entries' ? 'has-error' : ''}`}>
+          <label htmlFor="ip-entries">One address or range per line</label>
+          <textarea id="ip-entries" className="mono" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={'203.0.113.7\n198.51.100.0/24'} spellCheck={false} />
+        </div>
+        {yourIp && !lines.includes(yourIp) && (
+          <p>
+            <button type="button" className="btn btn-small" onClick={() => setText([...lines, yourIp].join('\n'))}>
+              Add my address
+            </button>
+          </p>
+        )}
+        <p className="muted small">
+          Home and mobile connections often change address. If that locks you out, connect with SSH and run{' '}
+          <code>sudo openvps allow-ip off</code>.
+        </p>
+        <Field label="Your password" name="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} error={err?.field === 'password' ? err.message : null} required />
+        {err && err.field !== 'password' && <div className="alert alert-error">{err.message}</div>}
+        {ok && <div className="alert alert-ok" role="status">{ok}</div>}
+        <button className="btn btn-primary" disabled={busy || !password}>
+          {busy ? 'Saving…' : 'Save'}
         </button>
       </form>
     </section>

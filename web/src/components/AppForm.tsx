@@ -77,12 +77,15 @@ export function AppForm({
   value,
   onChange,
   nameLocked = false,
+  fromGit = false,
   error,
 }: {
   info: AgentInfo | null;
   value: AppFormValue;
   onChange: (v: AppFormValue) => void;
   nameLocked?: boolean;
+  /** The code comes from Git, so there is no folder to choose. */
+  fromGit?: boolean;
   error: { field?: string; message: string } | null;
 }) {
   const set = (patch: Partial<AppFormValue>) => onChange({ ...value, ...patch });
@@ -107,14 +110,14 @@ export function AppForm({
         <FieldError field="name" err={error} />
       </div>
 
-      <div className={`field ${error?.field === 'cwd' ? 'has-error' : ''}`}>
+      {!fromGit && <div className={`field ${error?.field === 'cwd' ? 'has-error' : ''}`}>
         <label htmlFor="app-cwd">Directory</label>
         <input id="app-cwd" className="mono" value={value.cwd} spellCheck={false} onChange={(e) => set({ cwd: e.target.value, cwdTouched: true })} />
         <div className="field-hint">
           Where the code is, inside <code>{root}</code>. It must be readable by the <code>{info?.apps.user ?? 'apps'}</code> user.
         </div>
         <FieldError field="cwd" err={error} />
-      </div>
+      </div>}
 
       <fieldset className="field">
         <legend>How to start it</legend>

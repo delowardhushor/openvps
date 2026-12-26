@@ -195,3 +195,18 @@ stale after two missed intervals.
 3. Audit every state-changing action.
 4. Add a page in `web/src/pages/` and a nav entry in `components/Layout.tsx`.
 5. Add API tests through `test/helpers.ts`.
+
+## Git deployments
+
+`server/src/agent/deploy.ts` runs one job at a time. Everything that touches the deployment folder
+(clone, install, build, the `current` symlink, pruning) happens in `agent/deployworker.ts`, a helper
+started as `ovapps`; the agent never writes there as root. The agent then applies the app as usual,
+checks it, and switches back on failure. The panel (`deploys.ts`) starts jobs, polls them while
+they run, records history in SQLite and receives webhooks (`routes/deploys.ts`).
+
+## Web terminal
+
+`terminal.open` turns the agent connection into a two-way stream to a Python program holding a
+pseudo-terminal (`agent/terminal.ts`). The panel (`terminals.ts`) relays output to the browser as
+server-sent events and input as POSTs, so no WebSocket code or npm package is needed on the server.
+The `/terminal` page alone allows inline styles (xterm.js needs them).

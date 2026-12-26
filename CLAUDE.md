@@ -18,7 +18,7 @@ developers running Node.js apps. Repo: https://github.com/delowardhushor/openvps
 | 3 Sites, domains, SSL (Nginx + Certbot) | v0.3.0 | ✅ built; release in progress (see "Current state") |
 | MongoDB browser + MongoDB auto-install | v0.5.0, v0.5.1 | ✅ released (0.5.1 adds Ubuntu 20.04 install via MongoDB 7.0 and the view fix) |
 | Files page (file manager) + low-end resource work | v0.6.0 | ✅ built and version-bumped; maintainer commits, tags `v0.6.0`, pushes |
-| 2b Git deployments | next | not started |
+| 2b Git deployments (CI/CD), web terminal, IP allow list | v0.7.0 | ✅ built and version-bumped; maintainer commits, tags `v0.7.0`, pushes; not yet run on a real Linux host |
 | 4 Backups (MongoDB, files, S3) | v0.4.0 | ✅ released; encryption and panel-DB backup still open; real-tools CI test written (`backups-e2e.sh`), workflow step to be added by the maintainer |
 | 5 Public release / 6 Future (multi-server, teams, MFA) | later | — |
 
@@ -37,7 +37,9 @@ Details: `docs/roadmap.md`, `CHANGELOG.md`.
   `/run/openvps-agent/agent.sock` (root:openvps 0660, dir 0750), one JSON-line request per
   connection, **fixed allowlist of named actions** in `server/src/agent/spec.ts`
   (`AGENT_ACTIONS`). Never add an action that takes a command string. Validate in panel *and*
-  agent.
+  agent. The one deliberate exception to free-form input is `terminal.open` (maintainer's decision):
+  an interactive shell that runs **only as `ovapps`, never root**, behind a password prompt.
+  Do not extend it to root.
 - **Apps run as `ovapps`** under OpenVPS's bundled PM2 (`/opt/openvps/pm2`, daemon =
   `openvps-apps.service`, `Type=forking`, `pm2 resurrect`). Code lives in `/srv/apps`.
   Root's existing PM2 is **control-only** (list/start/stop/restart/reload/logs); OpenVPS never
@@ -70,7 +72,7 @@ server/src/
   context.ts                         AppContext passed to routes (db, stores, agent client, ...)
   http/core.ts, http/static.ts       tiny router, HttpError, SPA static serving
   auth/                              scrypt passwords, sessions, rate limit, setup token, users
-  db/index.ts, db/migrations.ts      node:sqlite; forward-only numbered migrations (1 initial, 2 apps, 3 sites, 4 backups, 5 mongo_connections)
+  db/index.ts, db/migrations.ts      node:sqlite; forward-only numbered migrations (1 initial, 2 apps, 3 sites, 4 backups, 5 mongo_connections, 6 git deployments)
   routes/system.ts|auth.ts|apps.ts|sites.ts|backups.ts   HTTP API (agentError() maps agent codes -> HTTP)
   apps-store.ts, sites-store.ts      SQLite records for apps (sealed env) and sites (spec JSON)
   backups-store.ts, backups.ts       backup plans/destinations/run history; BackupService = job polling + scheduler
@@ -91,6 +93,10 @@ server/src/
   agent/s3.ts                        SigV4 S3 client on node:http(s) (multipart, list, head, get, delete)
   mongo/                             panel-side MongoDB browser: bson, query-lang, uri, scram, client (OP_MSG), pool, browse (read-only commands)
   mongo-store.ts, routes/mongo.ts    saved connections (sealed) and /api/mongo/*
+  agent/deploy-spec.ts, deploy.ts, deployworker.ts   Git deployments (worker runs as ovapps)
+  deploys.ts, deploys-store.ts, routes/deploys.ts, ssh-key.ts   panel side, webhooks, deploy keys
+  agent/terminal.ts, terminals.ts, routes/terminal.ts          web terminal (python3 pty, SSE)
+  auth/ip-allowlist.ts, routes/security.ts                     allowed IP addresses
 server/test/                         node:test suites; agent-fixture.ts (fake pm2 + temp nginx tree + fake certbot + fake mongodump/restore); fake-s3.ts (in-memory S3)
 web/src/                             React (Vite) SPA, no UI library; plain CSS in styles.css (light/dark tokens)
   api.ts (typed client), router.ts, format.ts, components/ (BackupBits, PlanForm, ...), pages/ (BackupsPages)
@@ -234,10 +240,16 @@ real Nginx + Certbot + Pebble test CA).
   `scripts/ci/files-e2e.sh`, which is wired into `.github/workflows/ci.yml` (after the backups step) but
   had **not been seen passing on a runner or a real host** when 0.6.0 was prepared. Not done: zip/unzip, search,
   copy, chmod/chown, resumable uploads.
-- **Next: Git deployments** — repo + branch per app, per-app deploy keys, `npm ci` and
-  validated build steps, release directories with atomic switch, health check, rollback,
-  deployment history; also building React/static sites into their site folder. Deploys are
-  triggered by a button only (no webhooks) — maintainer's decision.
+- **Git deployments, web terminal, IP allow list (v0.7.0):** built 2026-12-26;
+  `docs/deployments.md`, `docs/terminal.md`, `docs/security.md`. Maintainer's decisions: deploy on
+  push by signed webhook (this replaces the earlier "button only" decision), terminal as `ovapps`
+  only. Design rules: nothing in `deploy.dir` is written by root (the worker does it as `ovapps`;
+  `provision.sh` creates `_deploy` with `runuser`); the webhook is the only route exempt from
+  CSRF and the IP list; `/terminal` is the only document allowing inline styles; `@xterm/*` are web
+  dependencies only. Tested with real git, npm and a real pty on macOS with the fake PM2, and once
+  in headless Chrome. **Not yet tested on a real Ubuntu host**: the uid drop to `ovapps`, SSH with a
+  deploy key against a real Git host, a real webhook delivery, the terminal under the agent's
+  systemd sandbox, `provision_tools`. No `scripts/ci` end-to-end script for them yet. Not done: static-site builds, monorepo subfolders, submodules/LFS, zero-downtime switch.
 - Decisions on record: existing root PM2 apps stay under root (control-only); existing Nginx
   sites read-only (adoption later); static files come from a folder on the server; panel can
   be served on its own domain; backups use an S3-compatible client written in-house (no SDK) and

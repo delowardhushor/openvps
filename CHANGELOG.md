@@ -7,6 +7,19 @@ breaking changes; they will always be called out here.
 
 ## [Unreleased]
 
+## [0.7.0] — Git deployments, web terminal and allowed IP addresses
+
+### Added
+- **Git deployments (CI/CD).** New application from a Git repository, or a Deploy tab on an existing
+  one: clone, `npm ci`, build scripts, atomic switch between release folders, health check,
+  automatic and manual rollback, history with logs, per-app deploy keys, and deploy on push with a
+  signed webhook (GitHub, GitLab, Gitea/Forgejo). Runs as `ovapps`. New settings `deploy.*`; new
+  agent actions `deploy.run/job/releases`. Database migration 6. See docs/deployments.md.
+- **Web terminal** as the `ovapps` user (never root), behind a password prompt. On by default;
+  `terminal.enabled: false` turns it off. New agent action `terminal.open`. See docs/terminal.md.
+- **Allowed IP addresses** for the panel (Settings, or `openvps allow-ip`). Off by default.
+- `openvps provision` installs `git`, `openssh-client` and `python3` if missing.
+
 ## [0.6.0] — Files page and lower CPU and memory use
 
 ### Added
@@ -52,7 +65,8 @@ breaking changes; they will always be called out here.
 - Servers that already got a MongoDB server from 0.5.x keep it; to free its memory when you do not
   need it: `sudo systemctl disable --now mongod`.
 
-[Unreleased]: https://github.com/delowardhushor/openvps/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/delowardhushor/openvps/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.7.0
 [0.6.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.6.0
 [0.5.1]: https://github.com/delowardhushor/openvps/releases/tag/v0.5.1
 [0.5.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.5.0

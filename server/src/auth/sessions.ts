@@ -67,6 +67,11 @@ export class Sessions {
     return row;
   }
 
+  /** Whether a session is still there and within its lifetime, without counting as activity. */
+  exists(token: string, now = Date.now()): boolean {
+    return !!this.db.prepare('SELECT 1 FROM sessions WHERE id = ? AND expires_at > ?').get(hashToken(token), now);
+  }
+
   revoke(token: string): void {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(hashToken(token));
   }

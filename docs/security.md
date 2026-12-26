@@ -49,8 +49,8 @@ only `systemctl show` (read-only).
 **The agent (v0.2).** All privileged work goes through `openvps-agent`, a root service that:
 
 - listens on a Unix socket in a `root:openvps 0750` directory, so only root and the panel can connect;
-- accepts exactly six actions (`agent.info`, `pm2.list`, `pm2.control`, `pm2.logs`, `app.apply`,
-  `app.remove`), each with strictly validated parameters. Unknown actions and fields are refused;
+- accepts only a fixed list of actions (`AGENT_ACTIONS` in `server/src/agent/spec.ts`), each with
+  strictly validated parameters. Unknown actions and fields are refused;
 - treats **root's existing PM2 apps** as control-only: start, stop, restart and reload of processes
   that already exist. It never creates root processes or changes their commands or environment;
 - runs **apps added in OpenVPS** as the unprivileged `ovapps` user (via `runuser`, under
@@ -124,6 +124,36 @@ commands and refuses filters that execute JavaScript on the server (`$where`, `$
 the `read` role so the panel cannot change data even if a bug let it try. Connections are made by
 the panel itself, so anyone with panel access can make it connect to any host the server can
 reach (including internal ones); there is one admin role today.
+
+## Allowed IP addresses
+
+**Settings → Allowed IP addresses** (or `sudo openvps allow-ip`) limits who can open the panel at
+all: page, sign-in and API. An empty list means no restriction. Ranges such as `198.51.100.0/24`
+and IPv6 are accepted. Saving needs your password and a list that includes your own address.
+Blocked addresses get a 403 and one activity-log entry per 10 minutes.
+
+- If your address changes and you are locked out, connect by SSH and run
+  `sudo openvps allow-ip off` (or `add <ip>`).
+- Behind Nginx or another proxy on the same server, the address comes from `X-Real-IP` /
+  `X-Forwarded-For` as set by the proxy. With `trustProxy: true`, make sure the panel port is
+  reachable **only** through your proxy, or anyone can forge those headers.
+- Programs already running on the server (including your apps) connect from `127.0.0.1` and can
+  claim any address. The restriction is against the network, not against the server itself; a
+  password is still needed.
+- Two things are exempt: the Git webhook (protected by its signature) and `/api/health` asked
+  from the server itself (the upgrader uses it).
+- It does not restrict SSH or your websites. A provider firewall in front of port 7443 is still
+  a good idea.
+
+## Web terminal and Git deployments
+
+Both run only as `ovapps`, never as root. The [terminal](terminal.md) is the one agent action that
+carries free-form input; it asks for the password again and can be turned off. A
+[deployment](deployments.md) runs `git`, `npm` and your build scripts, so whoever can push to the
+configured branch runs code as `ovapps`, which all OpenVPS apps share: they are not isolated from
+one another. Webhooks are verified with a per-app secret. Deploy keys are generated per app,
+sealed in the database, written to disk only while cloning and removed before any code from the
+repository runs. Git host keys are trusted on first use.
 
 ## Known limitations (planned)
 

@@ -1,4 +1,6 @@
 import { DOMAIN, SITE_NAME, parseEmail, parseSiteSpec, type SiteSpec } from './sites-spec.ts';
+import { JOB_ID, parseAppName, parseBuildSettings, parseDeployKey, parseHealth, parseRelease } from './deploy-spec.ts';
+import type { DeployJobSpec } from './deploy.ts';
 import { FILE_ACTIONS, FileSpecError, parseFileRequest, type FileAction, type FileRequest } from './files-spec.ts';
 import {
   PLAN_NAME,
@@ -34,6 +36,10 @@ export type AgentRequest =
   | { action: 'pm2.logs'; params: { owner: Owner; name: string; stream: LogStream; lines: number } }
   | { action: 'app.apply'; params: { spec: AppSpec; env: Record<string, string>; start: boolean } }
   | { action: 'app.remove'; params: { name: string } }
+  | { action: 'terminal.open'; params: { cols: number; rows: number } }
+  | { action: 'deploy.run'; params: DeployJobSpec }
+  | { action: 'deploy.job'; params: { id: string } }
+  | { action: 'deploy.releases'; params: { name: string } }
   | { action: 'nginx.status'; params?: Record<string, never> }
   | { action: 'cert.list'; params?: Record<string, never> }
   | { action: 'site.apply'; params: { spec: SiteSpec } }
@@ -61,6 +67,10 @@ export const AGENT_ACTIONS: readonly AgentAction[] = [
   'pm2.logs',
   'app.apply',
   'app.remove',
+  'terminal.open',
+  'deploy.run',
+  'deploy.job',
+  'deploy.releases',
   'nginx.status',
   'cert.list',
   'site.apply',
@@ -252,8 +262,26 @@ export function parseEnv(input: unknown): Record<string, string> {
   return out;
 }
 
+function parseDeployJob(p: Record<string, unknown>, allowLocalRepos: boolean): DeployJobSpec {
+  const src = isObj(p.source) ? p.source : {};
+  let source: DeployJobSpec['source'];
+  if (src.type === 'git') {
+    source = { type: 'git', build: parseBuildSettings(src.build, allowLocalRepos), key: parseDeployKey(src.key) };
+  } else if (src.type === 'release') {
+    source = { type: 'release', release: parseRelease(src.release), health: parseHealth(src.health) };
+  } else {
+    throw new SpecError('source', 'Unknown deployment source.');
+  }
+  return {
+    spec: parseAppSpec(p.spec),
+    env: parseEnv(p.env),
+    previousSpec: p.previousSpec ? parseAppSpec(p.previousSpec) : null,
+    source,
+  };
+}
+
 /** Request validation done by the agent on every message. */
-export function parseRequest(input: unknown): AgentRequest {
+export function parseRequest(input: unknown, opts: { allowLocalRepos?: boolean } = {}): AgentRequest {
   if (!isObj(input)) throw new SpecError('request', 'Malformed request.');
   const action = input.action;
   if (typeof action !== 'string' || !(AGENT_ACTIONS as readonly string[]).includes(action)) {
@@ -294,6 +322,18 @@ export function parseRequest(input: unknown): AgentRequest {
       if (typeof name !== 'string' || !APP_NAME.test(name)) throw new SpecError('name', 'Invalid app name.');
       return { action: 'app.remove', params: { name } };
     }
+    case 'terminal.open': {
+      const size = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 2 && v <= 1000 ? v : fallback);
+      return { action: 'terminal.open', params: { cols: size(p.cols, 80), rows: size(p.rows, 24) } };
+    }
+    case 'deploy.run':
+      return { action: 'deploy.run', params: parseDeployJob(p, opts.allowLocalRepos ?? false) };
+    case 'deploy.job': {
+      if (typeof p.id !== 'string' || !JOB_ID.test(p.id)) throw new SpecError('id', 'Invalid task id.');
+      return { action: 'deploy.job', params: { id: p.id } };
+    }
+    case 'deploy.releases':
+      return { action: 'deploy.releases', params: { name: parseAppName(p.name) } };
     case 'nginx.status':
       return { action: 'nginx.status' };
     case 'cert.list':

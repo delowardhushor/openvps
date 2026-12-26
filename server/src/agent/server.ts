@@ -9,6 +9,8 @@ import type { RuntimeDetector } from './runtimes.ts';
 import type { SitesManager } from './sites.ts';
 import type { BackupManager } from './backup.ts';
 import type { FilesManager } from './files.ts';
+import type { DeployManager } from './deploy.ts';
+import type { TerminalManager } from './terminal.ts';
 import { parseRequest, SpecError, type AgentInfo, type AgentRequest, type AgentResponse, type Owner } from './spec.ts';
 
 export const MAX_REQUEST_BYTES = 256 * 1024;
@@ -25,6 +27,10 @@ export interface AgentDeps {
   sites: SitesManager;
   backups: BackupManager;
   files: FilesManager;
+  deploys: DeployManager;
+  terminals: TerminalManager;
+  /** Accept a folder on this server as a repository (tests only). */
+  allowLocalRepos: boolean;
 }
 
 /** Serialises state-changing PM2 operations so two requests never interleave. */
@@ -36,6 +42,9 @@ class Mutex {
     return next;
   }
 }
+
+/** Actions that take over the connection after the request line. */
+type StreamRequest = Extract<AgentRequest, { action: 'files.upload' | 'files.download' | 'terminal.open' }>;
 
 export function createDispatcher(d: AgentDeps) {
   const lock = new Mutex();
@@ -82,13 +91,23 @@ export function createDispatcher(d: AgentDeps) {
       case 'app.apply': {
         const { spec, env, start } = req.params;
         d.log.info('app apply', { name: spec.name, start, envKeys: Object.keys(env).length });
+        if (d.deploys.isRunning(spec.name)) throw new AgentError('busy', 'This application is being deployed. Try again when it has finished.');
         return lock.run(() => d.manager.apply(spec, env, start));
       }
       case 'app.remove': {
         d.log.info('app remove', { name: req.params.name });
+        if (d.deploys.isRunning(req.params.name)) throw new AgentError('busy', 'This application is being deployed. Try again when it has finished.');
         await lock.run(() => d.manager.remove(req.params.name));
+        await d.deploys.removeApp(req.params.name);
         return { removed: true };
       }
+      case 'deploy.run':
+        d.log.info('deploy', { name: req.params.spec.name, type: req.params.source.type });
+        return d.deploys.start(req.params, (fn) => lock.run(fn));
+      case 'deploy.job':
+        return d.deploys.job(req.params.id);
+      case 'deploy.releases':
+        return { releases: await d.deploys.releases(req.params.name) };
       case 'nginx.status':
         return d.sites.status();
       case 'cert.list':
@@ -147,12 +166,25 @@ export function createDispatcher(d: AgentDeps) {
         return d.files.run(req);
       case 'files.upload':
       case 'files.download':
+      case 'terminal.open':
         throw new AgentError('invalid', 'File contents are sent over a stream connection.');
     }
   };
 
   /** Actions that carry file bytes: the request line is followed (upload) or answered (download) by raw data. */
-  const stream = async (req: Extract<AgentRequest, { action: 'files.upload' | 'files.download' }>, sock: Socket, rest: Buffer): Promise<void> => {
+  const stream = async (req: StreamRequest, sock: Socket, rest: Buffer): Promise<void> => {
+    if (req.action === 'terminal.open') {
+      try {
+        const connectShell = d.terminals.prepare(req.params.cols, req.params.rows);
+        d.log.info('terminal open');
+        connectShell(sock, rest);
+      } catch (e) {
+        if (!(e instanceof AgentError)) throw e;
+        respond(sock, { ok: false, error: { code: e.code, message: e.message } });
+        sock.resume();
+      }
+      return;
+    }
     if (req.action === 'files.download') {
       d.log.info('file download', { root: req.params.root, path: req.params.path });
       return d.files.download(req, sock);
@@ -194,7 +226,7 @@ export function createDispatcher(d: AgentDeps) {
       sock.resume();
     }
   };
-  return Object.assign(dispatch, { stream });
+  return Object.assign(dispatch, { stream, allowLocalRepos: d.allowLocalRepos });
 }
 
 function respond(sock: Socket, res: AgentResponse): void {
@@ -232,14 +264,14 @@ export function handleConnection(sock: Socket, dispatch: ReturnType<typeof creat
     const rest = head.subarray(nl + 1);
     let req: AgentRequest;
     try {
-      req = parseRequest(JSON.parse(head.subarray(0, nl).toString('utf8')));
+      req = parseRequest(JSON.parse(head.subarray(0, nl).toString('utf8')), { allowLocalRepos: dispatch.allowLocalRepos });
     } catch (e) {
       const field = e instanceof SpecError ? e.field : undefined;
       const message = e instanceof SpecError ? e.message : 'Malformed request.';
       respond(sock, { ok: false, error: { code: 'invalid', message, ...(field ? { field } : {}) } });
       return;
     }
-    if (req.action === 'files.upload' || req.action === 'files.download') {
+    if (req.action === 'files.upload' || req.action === 'files.download' || req.action === 'terminal.open') {
       // From here on the connection carries file bytes: hand it over untouched.
       sock.removeListener('data', onData);
       sock.pause();

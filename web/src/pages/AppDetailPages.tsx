@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type AgentInfo, type AppRecord, type Owner, type ProcessInfo } from '../api';
+import { DeployPanel, GIT_FIELDS, GitFields, initialGit, toGitSettings } from '../components/DeployPanel';
 import { AppForm, initialForm, toSpec, type AppFormValue } from '../components/AppForm';
 import { EnvEditor, rowsHaveErrors, type EnvRow } from '../components/EnvEditor';
 import { LogViewer } from '../components/LogViewer';
@@ -41,6 +42,9 @@ export function NewAppPage({ navigate }: { navigate: (p: string) => void }) {
   const [start, setStart] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ApiError | null>(null);
+  const [source, setSource] = useState<'folder' | 'git'>('folder');
+  const [git, setGit] = useState(() => initialGit());
+  const fromGit = source === 'git';
 
   useEffect(() => {
     if (info) setForm((f) => ({ ...initialForm(info), name: f.name }));
@@ -53,7 +57,7 @@ export function NewAppPage({ navigate }: { navigate: (p: string) => void }) {
     setErr(null);
     const envObj = Object.fromEntries(env.filter((r) => r.key && !r.removed).map((r) => [r.key, r.value]));
     try {
-      const r = await api.createApp(toSpec(form), envObj, start);
+      const r = await api.createApp(toSpec(form), envObj, start, fromGit ? toGitSettings(git) : undefined, git.auto);
       navigate(`/apps/apps/${encodeURIComponent(r.app.name)}`);
     } catch (e) {
       setErr(e as ApiError);
@@ -68,14 +72,30 @@ export function NewAppPage({ navigate }: { navigate: (p: string) => void }) {
       <div className="page-head">
         <div>
           <h1>New application</h1>
-          <p className="muted">Run a Node.js app from a folder on this server with PM2. It runs as the unprivileged apps user.</p>
+          <p className="muted">Run a Node.js app with PM2, from a folder on this server or from a Git repository. It runs as the unprivileged apps user.</p>
         </div>
       </div>
       {unavailable && <AgentBanner reason={unavailable} />}
       <form onSubmit={submit} className="grid-2 grid-form">
         <section className="card">
           <h2>Application</h2>
-          <AppForm info={info} value={form} onChange={setForm} error={err} />
+          <div className="segmented field" role="radiogroup" aria-label="Where the code comes from">
+            <label className={!fromGit ? 'seg-on' : ''}>
+              <input type="radio" name="source" checked={!fromGit} onChange={() => setSource('folder')} />
+              Folder on server
+            </label>
+            <label className={fromGit ? 'seg-on' : ''}>
+              <input type="radio" name="source" checked={fromGit} onChange={() => setSource('git')} />
+              Git repository
+            </label>
+          </div>
+          <AppForm info={info} value={form} onChange={setForm} error={err} fromGit={fromGit} />
+          {fromGit && (
+            <div className="section-gap-sm">
+              <h2>Repository</h2>
+              <GitFields value={git} onChange={setGit} error={err} />
+            </div>
+          )}
         </section>
         <div className="col">
           <section className="card">
@@ -85,10 +105,14 @@ export function NewAppPage({ navigate }: { navigate: (p: string) => void }) {
             {err?.field === 'env' && <div className="field-error">{err.message}</div>}
           </section>
           <section className="card">
-            <label className="check">
-              <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} /> Start it now
-            </label>
-            {err && !['name', 'cwd', 'script', 'npmScript', 'runtime', 'args', 'execMode', 'instances', 'maxMemoryMb', 'env'].includes(err.field ?? '') && (
+            {fromGit ? (
+              <p className="muted small">Nothing starts yet. Next you get a deploy key and can run the first deployment.</p>
+            ) : (
+              <label className="check">
+                <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} /> Start it now
+              </label>
+            )}
+            {err && !['name', 'cwd', 'script', 'npmScript', 'runtime', 'args', 'execMode', 'instances', 'maxMemoryMb', 'env', ...GIT_FIELDS].includes(err.field ?? '') && (
               <div className="alert alert-error section-gap-sm">{err.message}</div>
             )}
             <div className="btn-row section-gap-sm">
@@ -157,7 +181,7 @@ export function AppDetailPage({ owner, name, navigate }: { owner: Owner; name: s
   const [agentDown, setAgentDown] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [tab, setTab] = useState<'logs' | 'env' | 'settings'>('logs');
+  const [tab, setTab] = useState<'logs' | 'deploy' | 'env' | 'settings'>('logs');
 
   const load = useCallback(async () => {
     try {
@@ -227,14 +251,15 @@ export function AppDetailPage({ owner, name, navigate }: { owner: Owner; name: s
         <div className="col">
           {owner === 'apps' && record && (
             <div className="tabs tabs-page" role="tablist">
-              {(['logs', 'env', 'settings'] as const).map((t) => (
+              {(['logs', 'deploy', 'env', 'settings'] as const).map((t) => (
                 <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? 'tab-active' : ''}`} onClick={() => setTab(t)}>
-                  {t === 'logs' ? 'Logs' : t === 'env' ? `Environment (${record.envKeys.length})` : 'Settings'}
+                  {t === 'logs' ? 'Logs' : t === 'deploy' ? 'Deploy' : t === 'env' ? `Environment (${record.envKeys.length})` : 'Settings'}
                 </button>
               ))}
             </div>
           )}
           {(tab === 'logs' || !record) && (proc ? <LogViewer owner={owner} name={name} /> : <section className="card muted">Not running in PM2, so there are no logs to show. Start it to see output.</section>)}
+          {tab === 'deploy' && record && <DeployPanel name={record.name} onChanged={(m) => onMsg(m, null)} />}
           {tab === 'env' && record && <EnvPanel record={record} onSaved={(m) => onMsg(m, null)} />}
           {tab === 'settings' && record && <SettingsPanel record={record} info={info} onSaved={(m) => onMsg(m, null)} onDeleted={() => navigate('/apps')} />}
         </div>
@@ -336,7 +361,14 @@ function SettingsPanel({ record, info, onSaved, onDeleted }: { record: AppRecord
       <section className="card card-danger">
         <h2>Delete application</h2>
         <p className="muted small">
-          Stops it and removes it from PM2 and OpenVPS. The files in <code>{record.spec.cwd}</code> are not deleted.
+          Stops it and removes it from PM2 and OpenVPS.{' '}
+          {record.spec.cwd.includes('/_deploy/') ? (
+            'The releases downloaded from Git are deleted too.'
+          ) : (
+            <>
+              The files in <code>{record.spec.cwd}</code> are not deleted.
+            </>
+          )}
         </p>
         <div className="field">
           <label htmlFor="confirm-delete">

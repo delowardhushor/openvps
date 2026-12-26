@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Server } from 'node:net';
 import { loadConfig } from '../src/config.ts';
-import { buildAgent, buildSites } from '../src/agent.ts';
+import { buildAgent, buildDeploys, buildSites } from '../src/agent.ts';
 import { execFileSync } from 'node:child_process';
 import { createDispatcher, listenAgent } from '../src/agent/server.ts';
 import { AgentClient } from '../src/agent-client.ts';
@@ -29,7 +29,7 @@ export interface AgentFixture {
 }
 
 /** Start a real agent (unprivileged) on a temp socket, wired to the fake pm2. */
-export async function startAgentFixture(opts: { manageRoot?: boolean; withRoot?: boolean; sites?: boolean; buildSites?: (config: ReturnType<typeof loadConfig>) => ReturnType<typeof buildSites> } = {}): Promise<AgentFixture> {
+export async function startAgentFixture(opts: { manageRoot?: boolean; withRoot?: boolean; sites?: boolean; deploy?: boolean; buildSites?: (config: ReturnType<typeof loadConfig>) => ReturnType<typeof buildSites> } = {}): Promise<AgentFixture> {
   chmodSync(FAKE_PM2, 0o755);
   const dir = mkdtempSync(join(tmpdir(), 'openvps-agent-'));
   const rootHome = join(dir, 'root-pm2');
@@ -93,7 +93,12 @@ export async function startAgentFixture(opts: { manageRoot?: boolean; withRoot?:
   config.files.roots = [appsRoot];
   config.backups.mongodumpBin = wrap('mongodump');
   config.backups.mongorestoreBin = wrap('mongorestore');
+  config.deploy.dir = join(appsRoot, '_deploy');
+  config.deploy.allowLocalRepos = !!opts.deploy;
   let deps = buildAgent(config, silentLogger);
+  if (opts.deploy) {
+    deps.deploys = buildDeploys(config, silentLogger, { manager: deps.manager, runtimes: deps.runtimes, target: deps.apps, account: null, settleMs: 100 });
+  }
   if (opts.sites) deps = { ...deps, sites: sitesFixture(dir, config) };
   if (opts.buildSites) deps = { ...deps, sites: opts.buildSites(config) };
   const server = await listenAgent(socket, null, createDispatcher(deps), silentLogger);

@@ -6,11 +6,14 @@ interface NavItem {
   label: string;
   icon: ReactNode;
   phase?: number;
+  /** Load the page from the server instead of switching in place. */
+  reload?: boolean;
 }
 
 const I = {
   grid: <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />,
   box: <path d="M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8" />,
+  terminal: <path d="m4 6 6 6-6 6m8 0h8" />,
   rocket: <path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2m-1-4 3 3m8.5-12.5c-3 0-7 2-9.5 6.5l3 3C16.5 12 18.5 8 18.5 5.5zM15 9h.01" />,
   globe: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z" />,
   lock: <path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4" />,
@@ -34,10 +37,11 @@ export function Icon({ children }: { children: ReactNode }) {
 const NAV: NavItem[] = [
   { path: '/', label: 'Overview', icon: I.grid },
   { path: '/apps', label: 'Applications', icon: I.box },
-  { path: '/deployments', label: 'Deployments', icon: I.rocket, phase: 2 },
   { path: '/sites', label: 'Sites & domains', icon: I.globe },
   { path: '/certificates', label: 'SSL certificates', icon: I.lock },
   { path: '/files', label: 'Files', icon: I.folder },
+  // A full page load: only this page's security policy lets the terminal style itself.
+  { path: '/terminal', label: 'Terminal', icon: I.terminal, reload: true },
   { path: '/databases', label: 'Databases', icon: I.db },
   { path: '/backups', label: 'Backups', icon: I.archive },
   { path: '/activity', label: 'Activity log', icon: I.list },
@@ -80,6 +84,7 @@ export function Layout({
                 className={`nav-item ${active ? 'active' : ''} ${n.phase ? 'soon' : ''}`}
                 aria-current={active ? 'page' : undefined}
                 onClick={(e) => {
+                  if (n.reload) return;
                   e.preventDefault();
                   setOpen(false);
                   navigate(n.path);

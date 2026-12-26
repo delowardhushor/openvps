@@ -80,10 +80,10 @@ describe('database', () => {
   test('migrations apply once and are idempotent', () => {
     const db = openMemoryDb();
     const r1 = migrate(db);
-    assert.deepEqual(r1.applied, [1, 2, 3, 4, 5]);
+    assert.deepEqual(r1.applied, [1, 2, 3, 4, 5, 6]);
     const r2 = migrate(db);
     assert.deepEqual(r2.applied, []);
-    assert.equal(currentSchemaVersion(db), 5);
+    assert.equal(currentSchemaVersion(db), 6);
   });
 
   test('refuses a database newer than the build', () => {
@@ -103,10 +103,11 @@ describe('database', () => {
         { version: 3, name: 'sites', sql: '' },
         { version: 4, name: 'backups', sql: '' },
         { version: 5, name: 'mongo-connections', sql: '' },
-        { version: 6, name: 'broken', sql: 'CREATE TABLE t2 (x); THIS IS NOT SQL;' },
+        { version: 6, name: 'git-deployments', sql: '' },
+        { version: 7, name: 'broken', sql: 'CREATE TABLE t2 (x); THIS IS NOT SQL;' },
       ]),
     );
-    assert.equal(currentSchemaVersion(db), 5);
+    assert.equal(currentSchemaVersion(db), 6);
     assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 't2'").get(), undefined);
   });
 });

@@ -24,6 +24,16 @@ sudo openvps unlock admin
 Check `sudo openvps audit` for the source IPs of the failed attempts. Persistent failures from
 unknown IPs mean you should restrict the panel port (see [installation](installation.md#restrict-who-can-reach-the-panel)).
 
+## I am blocked by the IP restriction
+
+```bash
+sudo openvps allow-ip                  # show the list
+sudo openvps allow-ip add 203.0.113.7  # add your current address
+sudo openvps allow-ip off              # or remove the restriction
+```
+
+It takes effect at once; nothing needs restarting.
+
 ## I think someone else is signed in
 
 ```bash

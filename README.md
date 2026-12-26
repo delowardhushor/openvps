@@ -9,7 +9,8 @@ teams running Node.js applications on Ubuntu.
 > **Status: early development.** Installation, secure sign-in, live server monitoring,
 > **Node.js application management with PM2**, **domains with free HTTPS certificates** for
 > apps, React/static sites and the panel itself, and **scheduled backups** of folders and
-> MongoDB to this server and S3-compatible storage work today. Git deployments are next
+> MongoDB to this server and S3-compatible storage work today. **Git deployments**, a **web
+> terminal** and an **IP allow list** are new and not yet proven on many servers
 > (see the [roadmap](docs/roadmap.md)).
 
 ## What works today
@@ -24,6 +25,10 @@ teams running Node.js applications on Ubuntu.
 - **Live server dashboard.** CPU (per core), load, memory, swap, disks, network
   throughput, uptime, OS details and systemd service status, with "last updated"
   and stale-data indicators.
+- **Git deployments (CI/CD).** Deploy a branch by button or on every push (signed webhook): build
+  as an unprivileged user, health check, automatic and manual rollback. See [docs](docs/deployments.md).
+- **Web terminal.** A shell as the unprivileged apps user, never root. See [docs](docs/terminal.md).
+- **Allowed IP addresses.** Open the panel only from the addresses you choose.
 - **Applications (PM2).** See and control the apps root already runs with PM2 (start, stop,
   restart, reload, logs) without changing their configuration. Add new Node.js apps that run as an
   unprivileged user with their own PM2, encrypted write-only environment variables, cluster

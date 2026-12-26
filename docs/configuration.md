@@ -57,8 +57,14 @@ A complete example is in `/opt/openvps/current/packaging/config.example.json`.
 | `files.roots` | `["/srv/apps","/var/www"]` | Folders the [Files](files.md) page may browse and change (system and OpenVPS data directories are refused). Work is done as each folder's owner. |
 | `files.maxUploadMb` | `2048` | Largest single upload, in MB. |
 | `files.maxEditKb` | `1024` | Largest text file opened in the browser editor, in KB. |
+| `terminal.enabled` | `true` | Offer the [web terminal](terminal.md) (a shell as the apps user). |
+| `terminal.idleMinutes` | `30` | Close a terminal with no input or output for this long. |
+| `deploy.dir` | `/srv/apps/_deploy` | Where [Git deployments](deployments.md) keep releases. Must be inside `apps.allowedRoots`. |
+| `deploy.keepReleases` | `3` | Releases kept for rollback. |
+| `deploy.timeoutMinutes` | `20` | A fetch or build running longer is stopped. |
+| `deploy.allowLocalRepos` | `false` | Accept a folder on the server as a repository (for tests). |
 
-The agent reads the same file. After changing `agent.*`, `apps.*`, `sites.*`, `backups.*` or `files.*`, run
+The agent reads the same file. After changing `agent.*`, `apps.*`, `sites.*`, `backups.*`, `files.*`, `terminal.*` or `deploy.*`, run
 `sudo systemctl restart openvps-agent openvps`.
 
 ## Environment variables

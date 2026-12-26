@@ -46,6 +46,7 @@ async function main(): Promise<void> {
 
   app.metrics.start();
   app.backups.start({ scheduler: config.backups.scheduler });
+  app.deploys.resume();
   const maintenance = () => {
     try {
       const s = app.sessions.pruneExpired();
@@ -93,6 +94,8 @@ async function main(): Promise<void> {
     log.info('shutting down', { signal });
     app.metrics.stop();
     app.backups.stop();
+    app.deploys.stop();
+    app.terminals.closeAll();
     app.mongoPool.closeAll();
     server.close(() => {
       app.db.close();

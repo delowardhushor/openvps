@@ -201,6 +201,36 @@ export interface AppSpec {
   maxMemoryMb: number | null;
 }
 
+export interface GitSettings {
+  repo: string;
+  branch: string;
+  install: boolean;
+  scripts: string[];
+  health: { port: number | null; path: string };
+}
+
+export interface Deployment {
+  id: number;
+  app: string;
+  trigger: 'manual' | 'webhook' | 'rollback';
+  status: 'running' | 'succeeded' | 'failed' | 'rolled_back';
+  release: string | null;
+  commit: string | null;
+  subject: string | null;
+  step: string | null;
+  message: string | null;
+  actor: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface DeployInfo {
+  config: { settings: GitSettings; auto: boolean; publicKey: string; hookPath: string; hookSecret: string } | null;
+  deployments: Deployment[];
+  releases: { id: string; commit: string; subject: string; createdAt: number; current: boolean }[];
+  queued: boolean;
+}
+
 export interface AppRecord {
   id: number;
   name: string;
@@ -627,6 +657,9 @@ export const api = {
   sessions: () => request<{ sessions: SessionInfo[] }>('GET', '/api/auth/sessions'),
   revokeSession: (id: string) => request<{ ok: true }>('DELETE', `/api/auth/sessions/${encodeURIComponent(id)}`),
   revokeOtherSessions: () => request<{ ok: true; revoked: number }>('POST', '/api/auth/sessions/revoke-others', {}),
+  ipAllowlist: () => request<{ entries: string[]; yourIp: string }>('GET', '/api/security/ip-allowlist'),
+  saveIpAllowlist: (entries: string[], password: string) =>
+    request<{ entries: string[]; yourIp: string }>('PUT', '/api/security/ip-allowlist', { entries, password }),
   overview: () => request<Overview>('GET', '/api/system/overview'),
   metrics: () => request<MetricsResponse>('GET', '/api/system/metrics'),
   history: () => request<{ intervalSeconds: number; points: HistoryPoint[] }>('GET', '/api/system/history'),
@@ -643,8 +676,18 @@ export const api = {
     request<LogsResponse>('GET', `/api/processes/${owner}/${encodeURIComponent(name)}/logs?stream=${stream}&lines=${lines}`),
   apps: () => request<{ apps: AppRecord[] }>('GET', '/api/apps'),
   app: (name: string) => request<{ app: AppRecord }>('GET', `/api/apps/${encodeURIComponent(name)}`),
-  createApp: (spec: AppSpec, env: Record<string, string>, start: boolean) =>
-    request<{ app: AppRecord; process: ProcessInfo | null }>('POST', '/api/apps', { spec, env, start }),
+  createApp: (spec: AppSpec, env: Record<string, string>, start: boolean, git?: GitSettings, auto?: boolean) =>
+    request<{ app: AppRecord; process: ProcessInfo | null }>('POST', '/api/apps', { spec, env, start, git, auto }),
+  openTerminal: (password: string, cols: number, rows: number) => request<{ id: string }>('POST', '/api/terminal', { password, cols, rows }),
+  terminalInput: (id: string, data: string) => request<{ ok: true }>('POST', `/api/terminal/${id}/input`, { data }),
+  resizeTerminal: (id: string, cols: number, rows: number) => request<{ ok: true }>('POST', `/api/terminal/${id}/resize`, { cols, rows }),
+  closeTerminal: (id: string) => request<{ ok: true }>('DELETE', `/api/terminal/${id}`),
+  deployInfo: (name: string) => request<DeployInfo>('GET', `/api/apps/${encodeURIComponent(name)}/deploy`),
+  saveDeploy: (name: string, settings: GitSettings, auto: boolean) => request<{ ok: true }>('PUT', `/api/apps/${encodeURIComponent(name)}/deploy`, { settings, auto }),
+  removeDeploy: (name: string) => request<{ ok: true }>('DELETE', `/api/apps/${encodeURIComponent(name)}/deploy`),
+  runDeploy: (name: string) => request<{ deployment: Deployment }>('POST', `/api/apps/${encodeURIComponent(name)}/deploy/run`, {}),
+  rollbackDeploy: (name: string, release: string) => request<{ deployment: Deployment }>('POST', `/api/apps/${encodeURIComponent(name)}/deploy/rollback`, { release }),
+  deployment: (name: string, id: number) => request<{ deployment: Deployment; log: string }>('GET', `/api/apps/${encodeURIComponent(name)}/deployments/${id}`),
   updateApp: (name: string, spec: AppSpec, restart: boolean) =>
     request<{ app: AppRecord; process: ProcessInfo | null }>('PUT', `/api/apps/${encodeURIComponent(name)}`, { spec, restart }),
   updateEnv: (name: string, set: Record<string, string>, unset: string[], restart: boolean) =>

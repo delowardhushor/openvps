@@ -44,7 +44,7 @@ It is safe to run again at any time.
    ```
 
    For a private repository, clone it as yourself and then `sudo chown -R ovapps:ovapps /srv/apps/my-api`.
-   Git deployments from the panel, with deploy keys, arrive in v0.3.
+   Instead of cloning by hand you can let OpenVPS fetch and build it: see [Git deployments](deployments.md).
 
 2. In the panel: **Applications → New application**.
    - **Name**: also the PM2 process name.

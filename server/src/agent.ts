@@ -10,6 +10,8 @@ import { createDispatcher, listenAgent, type AgentDeps } from './agent/server.ts
 import { SitesManager, type SitesOptions } from './agent/sites.ts';
 import { BackupManager } from './agent/backup.ts';
 import { FilesManager } from './agent/files.ts';
+import { DeployManager, type DeployOptions } from './agent/deploy.ts';
+import { TerminalManager } from './agent/terminal.ts';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { firstExisting, runTool } from './agent/exec.ts';
@@ -153,6 +155,25 @@ export function buildBackups(config: Config, log: Logger, overrides: Partial<Con
   });
 }
 
+export function buildDeploys(
+  config: Config,
+  log: Logger,
+  deps: Pick<DeployOptions, 'manager' | 'runtimes' | 'target' | 'account'> & Partial<DeployOptions>,
+): DeployManager {
+  const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+  return new DeployManager({
+    dir: config.deploy.dir,
+    keepReleases: config.deploy.keepReleases,
+    timeoutMs: config.deploy.timeoutMinutes * 60_000,
+    allowLocalRepos: config.deploy.allowLocalRepos,
+    workerPath: fileURLToPath(new URL(`./agent/deployworker.${ext}`, import.meta.url)),
+    nodeBin: process.execPath,
+    home: config.apps.home,
+    log,
+    ...deps,
+  });
+}
+
 /** Reuse a `pm2 jlist` result this long: each one starts a Node process (see docs/performance.md). */
 const PM2_LIST_CACHE_MS = 4000;
 
@@ -221,6 +242,28 @@ export function buildAgent(config: Config, log: Logger, overrides: Partial<Agent
     sites: buildSites(config),
     backups: buildBackups(config, log),
     files: buildFiles(config, log),
+    deploys: buildDeploys(config, log, {
+      manager,
+      runtimes,
+      target: apps,
+      account: appsAccount ? { uid: appsAccount.id, gid: appsAccount.gid, home: config.apps.home } : null,
+    }),
+    allowLocalRepos: config.deploy.allowLocalRepos,
+    terminals: new TerminalManager({
+      enabled: config.terminal.enabled,
+      pythonBin: firstExisting(['/usr/bin/python3', '/usr/local/bin/python3']),
+      shell: '/bin/bash',
+      account: appsAccount ? { uid: appsAccount.id, gid: appsAccount.gid } : null,
+      requireAccount: !!appsUser,
+      user: appsUser ?? process.env.USER ?? 'dev',
+      home: config.apps.home,
+      cwd: config.apps.allowedRoots[0]!,
+      pathDirs: [
+        ...(config.apps.pm2Node ? [dirname(config.apps.pm2Node)] : []),
+        join(config.apps.pm2Bin, '..', '..', '..', '.bin'),
+      ],
+      log,
+    }),
     ...overrides,
   };
 }

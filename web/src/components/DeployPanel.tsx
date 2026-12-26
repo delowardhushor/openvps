@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, type DeployInfo, type Deployment, type GitSettings } from '../api';
+import { api, ApiError, type DeployInfo, type DeployKind, type Deployment, type GitSettings, type Runtime, type SiteGitSettings } from '../api';
 import { dateTime } from '../format';
+import { EnvEditor, rowsHaveErrors, type EnvRow } from './EnvEditor';
 
 export interface GitFormValue {
   repo: string;
@@ -9,16 +10,21 @@ export interface GitFormValue {
   scripts: string;
   healthPort: string;
   healthPath: string;
+  /** Sites only. */
+  output: string;
+  runtime: string;
   auto: boolean;
 }
 
-export const initialGit = (s?: GitSettings, auto = true): GitFormValue => ({
+export const initialGit = (s?: Partial<GitSettings & SiteGitSettings>, auto = true, site = false): GitFormValue => ({
   repo: s?.repo ?? '',
   branch: s?.branch ?? 'main',
   install: s?.install ?? true,
-  scripts: s?.scripts.join(', ') ?? '',
-  healthPort: s?.health.port ? String(s.health.port) : '',
-  healthPath: s?.health.path ?? '/',
+  scripts: s?.scripts?.join(', ') ?? (site ? 'build' : ''),
+  healthPort: s?.health?.port ? String(s.health.port) : '',
+  healthPath: s?.health?.path ?? '/',
+  output: s?.output ?? (site ? 'dist' : ''),
+  runtime: s?.runtime ?? '',
   auto,
 });
 
@@ -30,11 +36,43 @@ export const toGitSettings = (v: GitFormValue): GitSettings => ({
   health: { port: v.healthPort.trim() ? Number(v.healthPort) : null, path: v.healthPath.trim() || '/' },
 });
 
-export const GIT_FIELDS = ['repo', 'branch', 'scripts', 'healthPort', 'healthPath'];
+export const toSiteGitSettings = (v: GitFormValue): SiteGitSettings => {
+  const { repo, branch, install, scripts } = toGitSettings(v);
+  return { repo, branch, install, scripts, output: v.output.trim(), runtime: v.runtime };
+};
 
-export function GitFields({ value, onChange, error }: { value: GitFormValue; onChange: (v: GitFormValue) => void; error: { field?: string; message: string } | null }) {
+export const GIT_FIELDS = ['repo', 'branch', 'scripts', 'healthPort', 'healthPath', 'output', 'runtime'];
+
+/** Node.js versions a site can be built with. */
+function useRuntimes(enabled: boolean): Runtime[] {
+  const [runtimes, setRuntimes] = useState<Runtime[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    api.agent().then((a) => a.available && setRuntimes(a.info.runtimes.filter((r) => r.npmCli)), () => undefined);
+  }, [enabled]);
+  return runtimes;
+}
+
+export function GitFields({
+  value,
+  onChange,
+  error,
+  site = false,
+}: {
+  value: GitFormValue;
+  onChange: (v: GitFormValue) => void;
+  error: { field?: string; message: string } | null;
+  /** A static or single-page site: built, then served by Nginx. */
+  site?: boolean;
+}) {
   const set = (patch: Partial<GitFormValue>) => onChange({ ...value, ...patch });
-  const text = (key: 'repo' | 'branch' | 'scripts' | 'healthPort' | 'healthPath', label: string, placeholder: string, hint: string) => (
+  const runtimes = useRuntimes(site);
+  useEffect(() => {
+    // Prefer a system Node.js over OpenVPS's own.
+    const preferred = runtimes.find((r) => !r.path.startsWith('/opt/openvps/')) ?? runtimes[0];
+    if (site && !value.runtime && preferred) set({ runtime: preferred.path });
+  }, [runtimes, value.runtime]); // eslint-disable-line react-hooks/exhaustive-deps
+  const text = (key: 'repo' | 'branch' | 'scripts' | 'healthPort' | 'healthPath' | 'output', label: string, placeholder: string, hint: string) => (
     <div className={`field ${error?.field === key ? 'has-error' : ''}`}>
       <label htmlFor={`git-${key}`}>{label}</label>
       <input id={`git-${key}`} className="mono" value={value[key]} placeholder={placeholder} spellCheck={false} autoComplete="off" onChange={(e) => set({ [key]: e.target.value })} />
@@ -50,8 +88,28 @@ export function GitFields({ value, onChange, error }: { value: GitFormValue; onC
         <span>Install dependencies (npm ci)</span>
       </label>
       {text('scripts', 'Build steps', 'build', 'package.json scripts to run after installing, in order. Leave empty if none.')}
-      {text('healthPort', 'Health check port', '3000', 'The port your app listens on. A release that does not answer is rolled back. Empty: only check that it keeps running.')}
-      {text('healthPath', 'Health check path', '/', 'Any answer below HTTP 500 counts as healthy.')}
+      {site ? (
+        <>
+          {text('output', 'Output folder', 'dist', 'Where index.html is after the build: dist (Vite), build (Create React App). Empty for a plain HTML repository.')}
+          <div className={`field ${error?.field === 'runtime' ? 'has-error' : ''}`}>
+            <label htmlFor="git-runtime">Node.js used to build</label>
+            <select id="git-runtime" value={value.runtime} onChange={(e) => set({ runtime: e.target.value })}>
+              {!runtimes.some((r) => r.path === value.runtime) && <option value={value.runtime}>{value.runtime || 'Loading…'}</option>}
+              {runtimes.map((r) => (
+                <option key={r.path} value={r.path}>
+                  {r.version} — {r.path}
+                </option>
+              ))}
+            </select>
+            {error?.field === 'runtime' && <div className="field-error">{error.message}</div>}
+          </div>
+        </>
+      ) : (
+        <>
+          {text('healthPort', 'Health check port', '3000', 'The port your app listens on. A release that does not answer is rolled back. Empty: only check that it keeps running.')}
+          {text('healthPath', 'Health check path', '/', 'Any answer below HTTP 500 counts as healthy.')}
+        </>
+      )}
       <label className="check check-block">
         <input type="checkbox" checked={value.auto} onChange={(e) => set({ auto: e.target.checked })} />
         <span>Deploy automatically on push (webhook)</span>
@@ -66,7 +124,9 @@ function Copy({ value }: { value: string }) {
   return <code className="copy-line">{value}</code>;
 }
 
-export function DeployPanel({ name, onChanged }: { name: string; onChanged: (message: string) => void }) {
+export function DeployPanel({ kind, name, onChanged }: { kind: DeployKind; name: string; onChanged: (message: string) => void }) {
+  const site = kind === 'sites';
+  const [vars, setVars] = useState<EnvRow[] | null>(null);
   const [data, setData] = useState<DeployInfo | null>(null);
   const [form, setForm] = useState<GitFormValue | null>(null);
   const [log, setLog] = useState<{ id: number; text: string } | null>(null);
@@ -76,15 +136,16 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
 
   const load = useCallback(async () => {
     try {
-      const d = await api.deployInfo(name);
+      const d = await api.deployInfo(kind, name);
       setData(d);
-      setForm((f) => f ?? initialGit(d.config?.settings, d.config?.auto ?? true));
+      setForm((f) => f ?? initialGit(d.config?.settings, d.config?.auto ?? true, site));
+      setVars((v) => v ?? (d.config?.envKeys ?? []).map((key) => ({ key, value: '', stored: true })));
       return d;
     } catch (e) {
       setErr(e as ApiError);
       return null;
     }
-  }, [name]);
+  }, [kind, name, site]);
 
   const running = data?.deployments.find((d) => d.status === 'running') ?? null;
   const shownId = log?.id;
@@ -103,7 +164,7 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
     const t = setInterval(async () => {
       const d = await load();
       const id = shownId ?? running?.id;
-      if (id) api.deployment(name, id).then((r) => setLog({ id, text: r.log }), () => undefined);
+      if (id) api.deployment(kind, name, id).then((r) => setLog({ id, text: r.log }), () => undefined);
       if (d && !d.deployments.some((x) => x.status === 'running')) onChanged('Deployment finished.');
     }, 2000);
     return () => clearInterval(t);
@@ -121,7 +182,29 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
       setBusy(false);
     }
   };
-  const showLog = (id: number) => act(async () => setLog({ id, text: (await api.deployment(name, id)).log }));
+  const save = () =>
+    act(async () => {
+      let env: { set: Record<string, string>; unset: string[] } | undefined;
+      if (site) {
+        const rows = vars ?? [];
+        env = {
+          set: Object.fromEntries(rows.filter((r) => !r.removed && r.key && (!r.stored || r.value !== '')).map((r) => [r.key, r.value])),
+          unset: rows.filter((r) => r.removed && r.stored).map((r) => r.key),
+        };
+      }
+      await api.saveDeploy(kind, name, site ? toSiteGitSettings(form!) : toGitSettings(form!), form!.auto, env);
+      setVars(null);
+      onChanged('Git settings saved.');
+    });
+  const turnOff = () =>
+    act(async () => {
+      await api.removeDeploy(kind, name);
+      setForm(initialGit(undefined, true, site));
+      setVars([]);
+      setLog(null);
+      onChanged(site ? 'Git deployment turned off. The site keeps serving the current release.' : 'Git deployment turned off. The app keeps running the current release.');
+    });
+  const showLog = (id: number) => act(async () => setLog({ id, text: (await api.deployment(kind, name, id)).log }));
 
   if (!data || !form) return <section className="card muted">{err ? err.message : 'Loading…'}</section>;
   const config = data.config;
@@ -134,7 +217,7 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
         <section className="card">
           <div className="card-head">
             <h2>Deployments</h2>
-            <button className="btn btn-primary btn-small" disabled={busy || !!running} onClick={() => void act(async () => setLog({ id: (await api.runDeploy(name)).deployment.id, text: '' }))}>
+            <button className="btn btn-primary btn-small" disabled={busy || !!running} onClick={() => void act(async () => setLog({ id: (await api.runDeploy(kind, name)).deployment.id, text: '' }))}>
               {running ? 'Deploying…' : 'Deploy now'}
             </button>
           </div>
@@ -174,7 +257,7 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
                   <div className="muted small">{dateTime(r.createdAt)}</div>
                 </div>
                 {!r.current && (
-                  <button className="btn btn-small" disabled={busy || !!running} onClick={() => void act(() => api.rollbackDeploy(name, r.id))}>
+                  <button className="btn btn-small" disabled={busy || !!running} onClick={() => void act(() => api.rollbackDeploy(kind, name, r.id))}>
                     Roll back to this
                   </button>
                 )}
@@ -210,18 +293,27 @@ export function DeployPanel({ name, onChanged }: { name: string; onChanged: (mes
 
       <section className="card">
         <h2>{config ? 'Git settings' : 'Deploy from Git'}</h2>
-        {!config && <p className="muted small">The app keeps running from its current folder until the first deployment succeeds.</p>}
-        <GitFields value={form} onChange={setForm} error={err} />
+        {!config && (
+          <p className="muted small">
+            {site ? 'The site keeps serving its current folder' : 'The app keeps running from its current folder'} until the first deployment succeeds.
+          </p>
+        )}
+        <GitFields value={form} onChange={setForm} error={err} site={site} />
+        {site && vars && (
+          <div className="field">
+            <label>Build variables</label>
+            <div className="field-hint">
+              For example <code>VITE_API_URL</code>. Stored encrypted and never shown again, but anything your build puts into the pages is public.
+            </div>
+            <EnvEditor rows={vars} onChange={setVars} />
+          </div>
+        )}
         <div className="btn-row">
-          <button
-            className="btn btn-primary"
-            disabled={busy || !!running || !form.repo.trim()}
-            onClick={() => void act(async () => (await api.saveDeploy(name, toGitSettings(form), form.auto), onChanged('Git settings saved.')))}
-          >
+          <button className="btn btn-primary" disabled={busy || !!running || !form.repo.trim() || (site && (!form.runtime || rowsHaveErrors(vars ?? [])))} onClick={() => void save()}>
             Save
           </button>
           {config && (
-            <button className="btn" disabled={busy || !!running} onClick={() => void act(async () => (await api.removeDeploy(name), setForm(initialGit()), setLog(null), onChanged('Git deployment turned off. The app keeps running the current release.')))}>
+            <button className="btn" disabled={busy || !!running} onClick={() => void turnOff()}>
               Turn off Git deployment
             </button>
           )}

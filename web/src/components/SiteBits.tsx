@@ -42,6 +42,7 @@ export function CertBadge({ cert, httpsWanted = true }: { cert: CertInfo | null;
 
 export function HttpsBadge({ site }: { site: SiteRecord }) {
   const s = site.state;
+  if (site.awaitingDeploy) return <span className="pill pill-warn">Not deployed</span>;
   if (!site.spec.https) return <span className="pill pill-muted">HTTP only</span>;
   if (s?.httpsActive && s.certificate) return <CertBadge cert={s.certificate} />;
   return <span className="pill pill-warn">HTTPS pending</span>;

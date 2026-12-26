@@ -25,7 +25,7 @@ teams running Node.js applications on Ubuntu.
 - **Live server dashboard.** CPU (per core), load, memory, swap, disks, network
   throughput, uptime, OS details and systemd service status, with "last updated"
   and stale-data indicators.
-- **Git deployments (CI/CD).** Deploy a branch by button or on every push (signed webhook): build
+- **Git deployments (CI/CD)** for Node.js apps and React/static sites. Deploy a branch by button or on every push (signed webhook): build
   as an unprivileged user, health check, automatic and manual rollback. See [docs](docs/deployments.md).
 - **Web terminal.** A shell as the unprivileged apps user, never root. See [docs](docs/terminal.md).
 - **Allowed IP addresses.** Open the panel only from the addresses you choose.

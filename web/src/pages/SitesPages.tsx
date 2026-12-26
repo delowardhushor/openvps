@@ -3,6 +3,8 @@ import { api, ApiError, type CertificateResult, type CheckResult, type SiteRecor
 import { SiteForm, initialSiteForm, parseDomains, toSiteSpec, type SiteFormValue } from '../components/SiteForm';
 import { CertBadge, CheckList, DnsHint, DomainLinks, HttpsBadge, TYPE_LABEL, target } from '../components/SiteBits';
 import { shortDate } from '../format';
+import { DeployPanel, GIT_FIELDS, GitFields, initialGit, toSiteGitSettings } from '../components/DeployPanel';
+import { EnvEditor, rowsHaveErrors, type EnvRow } from '../components/EnvEditor';
 
 function useSites() {
   const [data, setData] = useState<SitesOverview | null>(null);
@@ -233,7 +235,6 @@ function ResultPanel({ result, onRetry, busy }: { result: CertificateResult; onR
     </section>
   );
 }
-
 export function NewSitePage({ navigate }: { navigate: (p: string) => void }) {
   const { data } = useSites();
   const [form, setForm] = useState<SiteFormValue>(initialSiteForm);
@@ -241,6 +242,11 @@ export function NewSitePage({ navigate }: { navigate: (p: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ApiError | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [source, setSource] = useState<'folder' | 'git'>('folder');
+  const [git, setGit] = useState(() => initialGit(undefined, true, true));
+  const [vars, setVars] = useState<EnvRow[]>([]);
+  const buildable = form.type === 'static' || form.type === 'spa';
+  const fromGit = buildable && source === 'git';
 
   useEffect(() => {
     if (data?.certEmail) setEmail(data.certEmail);
@@ -253,6 +259,13 @@ export function NewSitePage({ navigate }: { navigate: (p: string) => void }) {
     try {
       if (form.https && email.trim() && email.trim() !== data?.certEmail) await api.setCertEmail(email.trim());
       const spec = toSiteSpec(form);
+      if (fromGit) {
+        const env = Object.fromEntries(vars.filter((v) => v.key && !v.removed).map((v) => [v.key, v.value]));
+        await api.createGitSite(spec, toSiteGitSettings(git), env, git.auto);
+        sessionStorage.setItem(`openvps-site-tab-${spec.name}`, 'deploy');
+        navigate(`/sites/${spec.name}`);
+        return;
+      }
       const r = await api.createSite(spec, spec.https);
       setWarnings(r.warnings);
       sessionStorage.setItem(
@@ -280,7 +293,32 @@ export function NewSitePage({ navigate }: { navigate: (p: string) => void }) {
       {data && <NginxBanner data={data} />}
       <form onSubmit={submit} className="grid-2 grid-form">
         <section className="card">
-          <SiteForm value={form} onChange={setForm} overview={data} error={err} />
+          {buildable && (
+            <div className="segmented field" role="radiogroup" aria-label="Where the files come from">
+              <label className={!fromGit ? 'seg-on' : ''}>
+                <input type="radio" name="source" checked={!fromGit} onChange={() => setSource('folder')} />
+                Folder on server
+              </label>
+              <label className={fromGit ? 'seg-on' : ''}>
+                <input type="radio" name="source" checked={fromGit} onChange={() => setSource('git')} />
+                Git repository
+              </label>
+            </div>
+          )}
+          <SiteForm value={form} onChange={setForm} overview={data} error={err} fromGit={fromGit} />
+          {fromGit && (
+            <div className="section-gap-sm">
+              <h2>Repository</h2>
+              <GitFields value={git} onChange={setGit} error={err} site />
+              <div className="field">
+                <label>Build variables</label>
+                <div className="field-hint">
+                  For example <code>VITE_API_URL</code>. Anything your build puts into the pages is public.
+                </div>
+                <EnvEditor rows={vars} onChange={setVars} />
+              </div>
+            </div>
+          )}
         </section>
         <div className="col">
           <section className="card">
@@ -298,20 +336,21 @@ export function NewSitePage({ navigate }: { navigate: (p: string) => void }) {
                 {w}
               </div>
             ))}
-            {err && !['name', 'domains', 'type', 'upstreamPort', 'root', 'maxBodyMb'].includes(err.field ?? '') && (
+            {err && !['name', 'domains', 'type', 'upstreamPort', 'root', 'maxBodyMb', ...GIT_FIELDS].includes(err.field ?? '') && (
               <div className="alert alert-error">
                 <pre className="pre-plain">{err.message}</pre>
               </div>
             )}
             <div className="btn-row">
-              <button className="btn btn-primary" disabled={busy || !domains.length || !form.name}>
-                {busy ? (form.https ? 'Creating and requesting certificate…' : 'Creating…') : form.https ? 'Create site and enable HTTPS' : 'Create site'}
+              <button className="btn btn-primary" disabled={busy || !domains.length || !form.name || (fromGit && (!git.repo.trim() || !git.runtime || rowsHaveErrors(vars)))}>
+                {fromGit ? (busy ? 'Creating…' : 'Create site') : busy ? (form.https ? 'Creating and requesting certificate…' : 'Creating…') : form.https ? 'Create site and enable HTTPS' : 'Create site'}
               </button>
               <button type="button" className="btn" onClick={() => navigate('/sites')}>
                 Cancel
               </button>
             </div>
-            {busy && form.https && <p className="muted small section-gap-sm">This can take up to a minute while Let's Encrypt checks your domain.</p>}
+            {fromGit && <p className="muted small section-gap-sm">Nothing is online yet. Next you get a deploy key and run the first deployment{form.https ? ', then request the certificate' : ''}.</p>}
+            {busy && !fromGit && form.https && <p className="muted small section-gap-sm">This can take up to a minute while Let's Encrypt checks your domain.</p>}
           </section>
         </div>
       </form>
@@ -328,7 +367,7 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<ApiError | null>(null);
-  const [tab, setTab] = useState<'overview' | 'settings' | 'config'>('overview');
+  const [tab, setTab] = useState<'overview' | 'deploy' | 'settings' | 'config'>('overview');
   const [config, setConfig] = useState<string | null>(null);
   const [form, setForm] = useState<SiteFormValue | null>(null);
   const [confirm, setConfirm] = useState('');
@@ -344,6 +383,14 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
       if (r.certificate || r.certificateError) setResult(r);
       setWarnings(r.warnings ?? []);
       if (!r.certificate && !r.certificateError) setMsg('Site created.');
+    }
+  }, [name]);
+  useEffect(() => {
+    const k = `openvps-site-tab-${name}`;
+    if (sessionStorage.getItem(k)) {
+      sessionStorage.removeItem(k);
+      setTab('deploy');
+      setMsg('Site created. Deploy it to put it online.');
     }
   }, [name]);
   useEffect(() => {
@@ -418,6 +465,7 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
         <HttpsBadge site={site} />
       </div>
       {msg && <div className="alert alert-ok">{msg}</div>}
+      {site.awaitingDeploy && <div className="alert alert-warn">Not online yet: nothing is served until the first deployment succeeds.</div>}
       {err && (
         <div className="alert alert-error">
           <pre className="pre-plain">{err.message}</pre>
@@ -431,13 +479,24 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
       {result && <ResultPanel result={result} onRetry={issue} busy={busy === 'issue'} />}
 
       <div className="tabs tabs-page section-gap-sm" role="tablist">
-        {(['overview', 'settings', 'config'] as const).map((t) => (
+        {(['overview', ...(site.spec.type === 'static' || site.spec.type === 'spa' ? (['deploy'] as const) : []), 'settings', 'config'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={`tab ${tab === t ? 'tab-active' : ''}`} onClick={() => setTab(t)}>
-            {t === 'overview' ? 'Overview' : t === 'settings' ? 'Settings' : 'Nginx config'}
+            {t === 'overview' ? 'Overview' : t === 'deploy' ? 'Deploy' : t === 'settings' ? 'Settings' : 'Nginx config'}
           </button>
         ))}
       </div>
 
+      {tab === 'deploy' && (
+        <DeployPanel
+          kind="sites"
+          name={name}
+          onChanged={(m) => {
+            setMsg(m);
+            // A deployment moves the site's folder: the settings form must not keep the old one.
+            void reload().then(() => setForm(null));
+          }}
+        />
+      )}
       {tab === 'overview' && (
         <div className="grid-2">
           <section className="card">
@@ -479,7 +538,7 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
               <div className="alert alert-warn small">The certificate doesn't cover the site's current domains. Request a new one.</div>
             )}
             <div className="btn-row section-gap-sm">
-              <button className="btn btn-primary" onClick={issue} disabled={busy !== null}>
+              <button className="btn btn-primary" onClick={issue} disabled={busy !== null || site.awaitingDeploy}>
                 {busy === 'issue' ? 'Requesting… (up to a minute)' : cert ? 'Renew / reissue now' : 'Get certificate'}
               </button>
               <button className="btn" onClick={check} disabled={busy !== null}>
@@ -495,7 +554,7 @@ export function SiteDetailPage({ name, navigate }: { name: string; navigate: (p:
       {tab === 'settings' && form && (
         <div className="grid-2 grid-form">
           <section className="card">
-            <SiteForm value={form} onChange={setForm} overview={data} editing error={err} />
+            <SiteForm value={form} onChange={setForm} overview={data} editing fromGit={site.git} error={err} />
             <button className="btn btn-primary" onClick={save} disabled={busy !== null}>
               {busy === 'save' ? 'Saving…' : 'Save'}
             </button>

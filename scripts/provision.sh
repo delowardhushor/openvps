@@ -273,7 +273,7 @@ provision_tools() {
   fi
   # Releases of deployed apps. Created as the apps user: it can write in $APPS_ROOT, so root must
   # not follow whatever might be there.
-  if ! runuser -u "$APPS_USER" -- mkdir -p "$APPS_ROOT/_deploy" 2>/dev/null; then
+  if ! runuser -u "$APPS_USER" -- install -d -m 0755 "$APPS_ROOT/_deploy" 2>/dev/null; then
     if [[ ! -e "$APPS_ROOT/_deploy" && ! -L "$APPS_ROOT/_deploy" ]]; then
       install -d -m 0755 -o "$APPS_USER" -g "$APPS_USER" "$APPS_ROOT/_deploy"
     else

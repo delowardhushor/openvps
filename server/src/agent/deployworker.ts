@@ -8,8 +8,8 @@
  */
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { basename, dirname, join, sep } from 'node:path';
 import { RELEASE_ID, type ReleaseInfo } from './deploy-spec.ts';
 
 export type WorkerRequest =
@@ -25,8 +25,10 @@ export type WorkerRequest =
       scripts: string[];
       env: Record<string, string>;
       allowLocal: boolean;
+      /** Static sites: the folder that must hold index.html after the build. */
+      output?: string;
     }
-  | { command: 'activate'; dir: string; release: string }
+  | { command: 'activate'; dir: string; release: string; output?: string }
   | { command: 'discard'; dir: string; release: string; restore: string | null }
   | { command: 'commit'; dir: string; release: string; commit: string; subject: string; keep: number }
   | { command: 'list'; dir: string }
@@ -55,6 +57,18 @@ function currentRelease(dir: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A site is only switched to a release that really contains a page. */
+function requireIndex(release: string, output: string): void {
+  const where = output || 'the repository';
+  let index: string;
+  try {
+    index = realpathSync(join(release, output, 'index.html'));
+  } catch {
+    throw new Failure(`There is no index.html in ${where} after the build. Check the output folder setting.`);
+  }
+  if (!index.startsWith(realpathSync(release) + sep)) throw new Failure(`index.html in ${where} points outside the repository.`);
 }
 
 /** Point `current` at a release in one step, so it is never missing. */
@@ -87,6 +101,14 @@ async function prepare(req: Extract<WorkerRequest, { command: 'prepare' }>): Pro
   const home = process.env.HOME ?? '/tmp';
   const base = { HOME: home, LANG: 'C.UTF-8', PATH: `${dirname(req.node)}:/usr/local/bin:/usr/bin:/bin` };
   mkdirSync(releasesDir(req.dir), { recursive: true, mode: 0o755 });
+  // Nginx has to be able to pass through these to serve static sites.
+  for (const d of [dirname(req.dir), req.dir, releasesDir(req.dir)]) {
+    try {
+      chmodSync(d, 0o755);
+    } catch {
+      /* not ours (the shared parent of a custom deploy.dir) */
+    }
+  }
   const release = newReleaseId();
   const target = releasePath(req.dir, release);
   const keyFile = join(req.dir, `.key-${release}`);
@@ -128,6 +150,7 @@ async function prepare(req: Extract<WorkerRequest, { command: 'prepare' }>): Pro
       step(`npm run ${script}`);
       await npm(['run', script], { NODE_ENV: 'production', ...req.env, ...base });
     }
+    if (req.output !== undefined) requireIndex(target, req.output);
     done = true;
     return { release, commit, subject: subject.slice(0, 200) };
   } finally {
@@ -162,6 +185,7 @@ async function handle(req: WorkerRequest): Promise<unknown> {
       return prepare(req);
     case 'activate': {
       if (!existsSync(releasePath(req.dir, req.release))) throw new Failure('That release no longer exists.');
+      if (req.output !== undefined) requireIndex(releasePath(req.dir, req.release), req.output);
       const previous = currentRelease(req.dir);
       pointAt(req.dir, req.release);
       return { previous };

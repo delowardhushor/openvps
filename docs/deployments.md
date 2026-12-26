@@ -1,7 +1,7 @@
 # Git deployments (CI/CD)
 
-OpenVPS can fetch an application from a Git repository, build it on the server and switch to
-it, by button or automatically on every push. It works with GitHub, GitLab, Gitea, Forgejo and
+OpenVPS can fetch an application, or a static / React site, from a Git repository, build it on the
+server and switch to it, by button or automatically on every push. It works with GitHub, GitLab, Gitea, Forgejo and
 other hosts that can send a signed webhook.
 
 ## Set it up
@@ -28,7 +28,36 @@ off on the Git host if you keep the self-signed certificate. The webhook is exem
 [allowed IP list](security.md#allowed-ip-addresses); it accepts only calls signed with the
 app's secret.
 
-## What a deployment does
+## Static and React sites
+
+A site that is only files (React, Vue, Angular, Vite, or plain HTML) needs no app and no process:
+OpenVPS builds it and Nginx serves the result.
+
+**A new site:** Sites & domains → New site → **Git repository**, pick **Single-page app** or
+**Static website**, enter the domains, then:
+
+| Field | Vite (React, Vue) | Create React App | Plain HTML |
+|---|---|---|---|
+| Install dependencies | on | on | off |
+| Build steps | `build` | `build` | empty |
+| Output folder | `dist` | `build` | empty, or the folder with `index.html` |
+
+**An existing static or single-page site:** open it → **Deploy** tab. It keeps serving its current
+folder until the first deployment succeeds.
+
+A new site is not in Nginx until that first deployment. After it, click **Get certificate** on the
+site's Overview tab. Deploy keys and webhooks work as described above.
+
+- **Build variables** (`VITE_API_URL`, `REACT_APP_API_URL`) are set while building. Anything a build
+  puts into the pages is public, so never put a secret there. A change takes effect with the next
+  deployment.
+- The new release must contain `index.html` in the output folder, or the deployment fails and the
+  old one stays online.
+- The switch is one rename, so the site has no downtime. There is no health check.
+- Releases are in `/srv/apps/_deploy/_sites/<site>/`. The repository itself is never served unless
+  the output folder is empty; `.git` and other dot files are refused by Nginx.
+
+## What a deployment does to an app
 
 1. Clones the newest commit of the branch into a new folder under
    `/srv/apps/_deploy/<app>/releases/`.
@@ -55,11 +84,12 @@ The last three successful releases are kept (`deploy.keepReleases`). Deploy tab 
 - **Files the app writes** (uploads, a SQLite database) must live outside the release folder,
   for example `/srv/apps/<app>-data`. Each release is a fresh copy.
 - A restart takes a moment during the switch; this is not a zero-downtime deployment.
-- Deleting an app deletes its releases.
+- Deleting an app or a site deletes its releases.
 - Builds need memory. On a 1 GB server a large front-end build may fail; add swap.
 - "Keeps running" is all the health check can tell without a port. Set the port.
 - Not supported yet: monorepo subfolders, Git submodules and LFS, private npm registries via
-  `.npmrc` outside the repository, building a static site without a Node.js app, and tokens in
+  `.npmrc` outside the repository, server-side rendering as a static site (run Next.js and the like
+  as an app), and tokens in
   HTTPS addresses (use a deploy key).
 
 ## Testing before the panel deploys

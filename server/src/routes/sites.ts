@@ -3,7 +3,8 @@ import { agentError } from './apps.ts';
 import { AgentUnavailableError } from '../agent-client.ts';
 import { getSetting, setSetting } from '../db/index.ts';
 import { parseEmail, parseSiteSpec, SITE_NAME, type CertInfo, type CheckResult, type NginxStatus, type SiteSpec, type SiteState } from '../agent/sites-spec.ts';
-import { SpecError, type AgentRequest } from '../agent/spec.ts';
+import { parseEnv, SpecError, type AgentRequest } from '../agent/spec.ts';
+import { parseSiteBuildSettings, type SiteBuildSettings } from '../agent/deploy-spec.ts';
 import type { AppContext } from '../context.ts';
 
 const EMAIL_KEY = 'certificates.email';
@@ -39,6 +40,10 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
     app.audit.record({ actor: ctx.user!.username, ip: ctx.ip, action, target, outcome, details });
 
   const email = (): string | null => getSetting(app.db, EMAIL_KEY) ?? null;
+
+  const notDeploying = (name: string) => {
+    if (app.deploys.isRunning(`site:${name}`)) throw new HttpError(409, 'busy', 'This site is being deployed. Try again when it has finished.');
+  };
 
   /** Domains the panel itself is reachable on, for the "panel" site type. */
   const onePanelSite = (spec: SiteSpec) => {
@@ -97,7 +102,12 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
     return {
       agent,
       nginx,
-      sites: records.map((s) => ({ ...s, state: states.find((st) => st.name === s.name) ?? null })),
+      sites: records.map((s) => ({
+        ...s,
+        git: !!app.deploys.store.get(`site:${s.name}`),
+        awaitingDeploy: app.deploys.awaitingFirstDeploy(s.name),
+        state: states.find((st) => st.name === s.name) ?? null,
+      })),
       certificates,
       targets,
       panel: { port: app.config.listen.port, tls: app.config.tls.enabled },
@@ -138,9 +148,30 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
 
   r.post('/api/sites', async (ctx) => {
     const b = obj(ctx.body);
-    const spec = parse(b.spec);
+    let git: SiteBuildSettings | null = null;
+    let env: Record<string, string> = {};
+    let raw = b.spec;
+    if (b.git) {
+      // With Git, Nginx is set up by the first deployment: until then there is nothing to serve.
+      try {
+        git = parseSiteBuildSettings(b.git, app.config.deploy.allowLocalRepos);
+        env = parseEnv(b.env);
+      } catch (e) {
+        agentError(e);
+      }
+      raw = { ...obj(b.spec), root: app.deploys.siteRoot(String(obj(b.spec).name), git.output) };
+    }
+    const spec = parse(raw);
+    if (git && spec.type !== 'static' && spec.type !== 'spa') throw new HttpError(400, 'invalid_field', 'Only static and single-page sites are built from Git.', { field: 'type' });
     if (app.sites.get(spec.name)) throw new HttpError(409, 'conflict', `A site named "${spec.name}" already exists.`, { field: 'name' });
     onePanelSite(spec);
+    if (git) {
+      const record = app.sites.upsert(spec);
+      app.deploys.store.save(`site:${spec.name}`, git, b.auto !== false);
+      app.deploys.store.setEnv(`site:${spec.name}`, env);
+      audit(ctx, 'site.create', spec.name, 'success', { domains: spec.domains, type: spec.type, source: 'git', branch: git.branch });
+      return { site: record, state: null, warnings: [], reload: '' };
+    }
     let applied: ApplyResult;
     try {
       applied = await call<ApplyResult>({ action: 'site.apply', params: { spec } });
@@ -160,6 +191,16 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
     if (!app.sites.get(name)) throw new HttpError(404, 'not_found', 'Site not found.');
     const spec = parse({ ...(obj(obj(ctx.body).spec) as object), name });
     onePanelSite(spec);
+    notDeploying(name);
+    const fromGit = !!app.deploys.store.get(`site:${name}`);
+    if (fromGit && spec.type !== 'static' && spec.type !== 'spa') {
+      throw new HttpError(409, 'conflict', 'Turn off Git deployment before changing what this site serves.', { field: 'type' });
+    }
+    if (app.deploys.awaitingFirstDeploy(name)) {
+      const record = app.sites.upsert(spec);
+      audit(ctx, 'site.update', name, 'success', { domains: spec.domains, type: spec.type });
+      return { site: record, state: null, warnings: [], reload: 'It takes effect with the first deployment.' };
+    }
     try {
       const applied = await call<ApplyResult>({ action: 'site.apply', params: { spec } });
       const record = app.sites.upsert(spec);
@@ -174,9 +215,11 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
   r.delete('/api/sites/:name', async (ctx) => {
     const name = siteName(ctx.params.name);
     if (!app.sites.get(name)) throw new HttpError(404, 'not_found', 'Site not found.');
+    notDeploying(name);
     const deleteCertificate = ctx.url.searchParams.get('deleteCertificate') === '1';
     const res = await call<{ reload: string; certificateDeleted: boolean }>({ action: 'site.remove', params: { name, deleteCertificate } });
     app.sites.delete(name);
+    app.deploys.store.remove(`site:${name}`);
     audit(ctx, 'site.delete', name, 'success', { certificateDeleted: res.certificateDeleted });
     return { ok: true, ...res };
   });
@@ -194,6 +237,8 @@ export function registerSiteRoutes(r: Router, app: AppContext): void {
   r.post('/api/sites/:name/certificate', async (ctx) => {
     const s = app.sites.get(siteName(ctx.params.name));
     if (!s) throw new HttpError(404, 'not_found', 'Site not found.');
+    notDeploying(s.name);
+    if (app.deploys.awaitingFirstDeploy(s.name)) throw new HttpError(409, 'conflict', 'Deploy the site first, then request its certificate.');
     const b = obj(ctx.body ?? {});
     const spec: SiteSpec = { ...s.spec, https: true };
     if (!s.spec.https) app.sites.upsert(spec);

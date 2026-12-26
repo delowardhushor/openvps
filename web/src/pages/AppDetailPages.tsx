@@ -259,7 +259,7 @@ export function AppDetailPage({ owner, name, navigate }: { owner: Owner; name: s
             </div>
           )}
           {(tab === 'logs' || !record) && (proc ? <LogViewer owner={owner} name={name} /> : <section className="card muted">Not running in PM2, so there are no logs to show. Start it to see output.</section>)}
-          {tab === 'deploy' && record && <DeployPanel name={record.name} onChanged={(m) => onMsg(m, null)} />}
+          {tab === 'deploy' && record && <DeployPanel kind="apps" name={record.name} onChanged={(m) => onMsg(m, null)} />}
           {tab === 'env' && record && <EnvPanel record={record} onSaved={(m) => onMsg(m, null)} />}
           {tab === 'settings' && record && <SettingsPanel record={record} info={info} onSaved={(m) => onMsg(m, null)} onDeleted={() => navigate('/apps')} />}
         </div>

@@ -209,6 +209,15 @@ export interface GitSettings {
   health: { port: number | null; path: string };
 }
 
+export interface SiteGitSettings {
+  repo: string;
+  branch: string;
+  install: boolean;
+  scripts: string[];
+  output: string;
+  runtime: string;
+}
+
 export interface Deployment {
   id: number;
   app: string;
@@ -225,7 +234,7 @@ export interface Deployment {
 }
 
 export interface DeployInfo {
-  config: { settings: GitSettings; auto: boolean; publicKey: string; hookPath: string; hookSecret: string } | null;
+  config: { settings: GitSettings & SiteGitSettings; auto: boolean; publicKey: string; hookPath: string; hookSecret: string; envKeys: string[] } | null;
   deployments: Deployment[];
   releases: { id: string; commit: string; subject: string; createdAt: number; current: boolean }[];
   queued: boolean;
@@ -321,6 +330,10 @@ export interface SiteRecord {
   updatedAt: number;
   lastError: string | null;
   state: SiteState | null;
+  /** Deployed from Git. */
+  git?: boolean;
+  /** Created from Git and not deployed yet, so it is not in Nginx. */
+  awaitingDeploy?: boolean;
 }
 
 export interface CheckResult {
@@ -645,6 +658,9 @@ export function uploadFile(root: string, path: string, file: Blob, opts: { overw
   return { promise, abort: () => xhr.abort() };
 }
 
+export type DeployKind = 'apps' | 'sites';
+const deployUrl = (kind: DeployKind, name: string, rest: string) => `/api/${kind}/${encodeURIComponent(name)}/${rest}`;
+
 export const api = {
   setupStatus: () => request<{ needsSetup: boolean; tokenIssued: boolean }>('GET', '/api/setup/status'),
   setup: (setupToken: string, username: string, password: string) =>
@@ -682,12 +698,15 @@ export const api = {
   terminalInput: (id: string, data: string) => request<{ ok: true }>('POST', `/api/terminal/${id}/input`, { data }),
   resizeTerminal: (id: string, cols: number, rows: number) => request<{ ok: true }>('POST', `/api/terminal/${id}/resize`, { cols, rows }),
   closeTerminal: (id: string) => request<{ ok: true }>('DELETE', `/api/terminal/${id}`),
-  deployInfo: (name: string) => request<DeployInfo>('GET', `/api/apps/${encodeURIComponent(name)}/deploy`),
-  saveDeploy: (name: string, settings: GitSettings, auto: boolean) => request<{ ok: true }>('PUT', `/api/apps/${encodeURIComponent(name)}/deploy`, { settings, auto }),
-  removeDeploy: (name: string) => request<{ ok: true }>('DELETE', `/api/apps/${encodeURIComponent(name)}/deploy`),
-  runDeploy: (name: string) => request<{ deployment: Deployment }>('POST', `/api/apps/${encodeURIComponent(name)}/deploy/run`, {}),
-  rollbackDeploy: (name: string, release: string) => request<{ deployment: Deployment }>('POST', `/api/apps/${encodeURIComponent(name)}/deploy/rollback`, { release }),
-  deployment: (name: string, id: number) => request<{ deployment: Deployment; log: string }>('GET', `/api/apps/${encodeURIComponent(name)}/deployments/${id}`),
+  deployInfo: (kind: DeployKind, name: string) => request<DeployInfo>('GET', deployUrl(kind, name, 'deploy')),
+  saveDeploy: (kind: DeployKind, name: string, settings: GitSettings | SiteGitSettings, auto: boolean, env?: { set: Record<string, string>; unset: string[] }) =>
+    request<{ ok: true }>('PUT', deployUrl(kind, name, 'deploy'), { settings, auto, env }),
+  removeDeploy: (kind: DeployKind, name: string) => request<{ ok: true }>('DELETE', deployUrl(kind, name, 'deploy')),
+  runDeploy: (kind: DeployKind, name: string) => request<{ deployment: Deployment }>('POST', deployUrl(kind, name, 'deploy/run'), {}),
+  rollbackDeploy: (kind: DeployKind, name: string, release: string) => request<{ deployment: Deployment }>('POST', deployUrl(kind, name, 'deploy/rollback'), { release }),
+  deployment: (kind: DeployKind, name: string, id: number) => request<{ deployment: Deployment; log: string }>('GET', deployUrl(kind, name, `deployments/${id}`)),
+  createGitSite: (spec: SiteSpec, git: SiteGitSettings, env: Record<string, string>, auto: boolean) =>
+    request<{ site: SiteRecord }>('POST', '/api/sites', { spec, git, env, auto }),
   updateApp: (name: string, spec: AppSpec, restart: boolean) =>
     request<{ app: AppRecord; process: ProcessInfo | null }>('PUT', `/api/apps/${encodeURIComponent(name)}`, { spec, restart }),
   updateEnv: (name: string, set: Record<string, string>, unset: string[], restart: boolean) =>

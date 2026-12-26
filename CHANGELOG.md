@@ -7,6 +7,13 @@ breaking changes; they will always be called out here.
 
 ## [Unreleased]
 
+## [0.8.0] — Git deployments for static and React sites
+
+### Added
+- **Git deployments for static and single-page sites** (React, Vue, Angular, plain HTML): build on
+  push, switch with no downtime, rollback, build variables. New agent action `deploy.site`.
+  Database migration 7.
+
 ## [0.7.0] — Git deployments, web terminal and allowed IP addresses
 
 ### Added
@@ -65,7 +72,8 @@ breaking changes; they will always be called out here.
 - Servers that already got a MongoDB server from 0.5.x keep it; to free its memory when you do not
   need it: `sudo systemctl disable --now mongod`.
 
-[Unreleased]: https://github.com/delowardhushor/openvps/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/delowardhushor/openvps/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.8.0
 [0.7.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.7.0
 [0.6.0]: https://github.com/delowardhushor/openvps/releases/tag/v0.6.0
 [0.5.1]: https://github.com/delowardhushor/openvps/releases/tag/v0.5.1

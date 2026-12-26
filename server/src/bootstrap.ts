@@ -52,6 +52,7 @@ export async function bootstrap(config: Config, opts: BootstrapOptions = {}): Pr
     absoluteMs: config.session.absoluteHours * 3_600_000,
   });
   const ipAllowlist = new IpAllowlist(db);
+  const sites = new SitesStore(db);
   return {
     config,
     db,
@@ -68,9 +69,9 @@ export async function bootstrap(config: Config, opts: BootstrapOptions = {}): Pr
     run: opts.run ?? runAllowed,
     agent,
     apps,
-    deploys: new DeployService({ agent, audit, log, store: new DeploysStore(db, box), apps, dir: config.deploy.dir }),
+    deploys: new DeployService({ agent, audit, log, store: new DeploysStore(db, box), apps, sites, dir: config.deploy.dir }),
     hookLimiter: new RateLimiter(120, 60_000),
-    sites: new SitesStore(db),
+    sites,
     backups: new BackupService({ agent, audit, log, store: new BackupsStore(db, box) }),
     mongo: new MongoStore(db, box),
     mongoPool: new MongoPool(),

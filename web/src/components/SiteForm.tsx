@@ -93,12 +93,15 @@ export function SiteForm({
   onChange,
   overview,
   editing = false,
+  fromGit = false,
   error,
 }: {
   value: SiteFormValue;
   onChange: (v: SiteFormValue) => void;
   overview: SitesOverview | null;
   editing?: boolean;
+  /** The files come from Git, so there is no folder to choose. */
+  fromGit?: boolean;
   error: { field?: string; message: string } | null;
 }) {
   const set = (p: Partial<SiteFormValue>) => onChange({ ...value, ...p });
@@ -186,7 +189,7 @@ export function SiteForm({
         </div>
       )}
 
-      {(value.type === 'static' || value.type === 'spa') && (
+      {!fromGit && (value.type === 'static' || value.type === 'spa') && (
         <div className={`field ${error?.field === 'root' ? 'has-error' : ''}`}>
           <label htmlFor="site-root">Folder with the built files</label>
           <input id="site-root" className="mono" value={value.root} spellCheck={false} onChange={(e) => set({ root: e.target.value, rootTouched: true })} />

@@ -18,7 +18,8 @@ developers running Node.js apps. Repo: https://github.com/delowardhushor/openvps
 | 3 Sites, domains, SSL (Nginx + Certbot) | v0.3.0 | ✅ built; release in progress (see "Current state") |
 | MongoDB browser + MongoDB auto-install | v0.5.0, v0.5.1 | ✅ released (0.5.1 adds Ubuntu 20.04 install via MongoDB 7.0 and the view fix) |
 | Files page (file manager) + low-end resource work | v0.6.0 | ✅ built and version-bumped; maintainer commits, tags `v0.6.0`, pushes |
-| 2b Git deployments (CI/CD), web terminal, IP allow list | v0.7.0 | ✅ built and version-bumped; maintainer commits, tags `v0.7.0`, pushes; not yet run on a real Linux host |
+| 2b Git deployments (CI/CD), web terminal, IP allow list | v0.7.0 | ✅ built and version-bumped; released; new features not yet exercised end to end on a real Linux host |
+| Git deployments for React/static sites | v0.8.0 | ✅ built and version-bumped; maintainer commits, tags `v0.8.0`, pushes; not yet tried with real Nginx on Ubuntu |
 | 4 Backups (MongoDB, files, S3) | v0.4.0 | ✅ released; encryption and panel-DB backup still open; real-tools CI test written (`backups-e2e.sh`), workflow step to be added by the maintainer |
 | 5 Public release / 6 Future (multi-server, teams, MFA) | later | — |
 
@@ -72,7 +73,7 @@ server/src/
   context.ts                         AppContext passed to routes (db, stores, agent client, ...)
   http/core.ts, http/static.ts       tiny router, HttpError, SPA static serving
   auth/                              scrypt passwords, sessions, rate limit, setup token, users
-  db/index.ts, db/migrations.ts      node:sqlite; forward-only numbered migrations (1 initial, 2 apps, 3 sites, 4 backups, 5 mongo_connections, 6 git deployments)
+  db/index.ts, db/migrations.ts      node:sqlite; forward-only numbered migrations (1 initial, 2 apps, 3 sites, 4 backups, 5 mongo_connections, 6 git deployments, 7 site deployments)
   routes/system.ts|auth.ts|apps.ts|sites.ts|backups.ts   HTTP API (agentError() maps agent codes -> HTTP)
   apps-store.ts, sites-store.ts      SQLite records for apps (sealed env) and sites (spec JSON)
   backups-store.ts, backups.ts       backup plans/destinations/run history; BackupService = job polling + scheduler
@@ -240,6 +241,11 @@ real Nginx + Certbot + Pebble test CA).
   `scripts/ci/files-e2e.sh`, which is wired into `.github/workflows/ci.yml` (after the backups step) but
   had **not been seen passing on a runner or a real host** when 0.6.0 was prepared. Not done: zip/unzip, search,
   copy, chmod/chown, resumable uploads.
+- **CI, 2026-12-26 (commit ef25795, v0.7.0):** unit tests (Node 22 and 24), shellcheck and the whole
+  install smoke test passed on GitHub runners, including the apps, sites, backups and files
+  end-to-end scripts and the reinstall/uninstall steps. Only the dependency audit failed (new Vite
+  and semver advisories), fixed by `npm audit fix` in `package-lock.json`. Where older notes below
+  say those scripts were not yet seen passing, this supersedes them.
 - **Git deployments, web terminal, IP allow list (v0.7.0):** built 2026-12-26;
   `docs/deployments.md`, `docs/terminal.md`, `docs/security.md`. Maintainer's decisions: deploy on
   push by signed webhook (this replaces the earlier "button only" decision), terminal as `ovapps`
@@ -250,6 +256,14 @@ real Nginx + Certbot + Pebble test CA).
   in headless Chrome. **Not yet tested on a real Ubuntu host**: the uid drop to `ovapps`, SSH with a
   deploy key against a real Git host, a real webhook delivery, the terminal under the agent's
   systemd sandbox, `provision_tools`. No `scripts/ci` end-to-end script for them yet. Not done: static-site builds, monorepo subfolders, submodules/LFS, zero-downtime switch.
+- **Static/React site deployments (v0.8.0):** no process; deploy key
+  `site:<name>` in the same `app_deploys`/`deployments` tables, folder `<deploy.dir>/_sites/<name>`,
+  site root `.../current[/output]`, agent action `deploy.site`. A new site from Git is stored in the
+  panel only and reaches Nginx with its first successful deployment (so no certificate before then);
+  the agent rewrites the Nginx file only when the root changes. Build variables are sealed in
+  `app_deploys.env_sealed`. The worker sets umask 022 (the agent's is 077) so Nginx can read builds.
+  Tested with real git/npm, a fake Nginx and headless Chrome on macOS; **not yet with a real Nginx
+  on Ubuntu** (www-data reading the release is the thing to verify). No `scripts/ci` script yet.
 - Decisions on record: existing root PM2 apps stay under root (control-only); existing Nginx
   sites read-only (adoption later); static files come from a folder on the server; panel can
   be served on its own domain; backups use an S3-compatible client written in-house (no SDK) and

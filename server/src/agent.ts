@@ -158,7 +158,7 @@ export function buildBackups(config: Config, log: Logger, overrides: Partial<Con
 export function buildDeploys(
   config: Config,
   log: Logger,
-  deps: Pick<DeployOptions, 'manager' | 'runtimes' | 'target' | 'account'> & Partial<DeployOptions>,
+  deps: Pick<DeployOptions, 'manager' | 'runtimes' | 'target' | 'account' | 'sites'> & Partial<DeployOptions>,
 ): DeployManager {
   const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   return new DeployManager({
@@ -230,6 +230,7 @@ export function buildAgent(config: Config, log: Logger, overrides: Partial<Agent
     daemonNode: config.apps.pm2Node,
   });
 
+  const sites = buildSites(config);
   return {
     version: VERSION,
     log,
@@ -239,13 +240,14 @@ export function buildAgent(config: Config, log: Logger, overrides: Partial<Agent
     appsUser,
     manager,
     runtimes,
-    sites: buildSites(config),
+    sites,
     backups: buildBackups(config, log),
     files: buildFiles(config, log),
     deploys: buildDeploys(config, log, {
       manager,
       runtimes,
       target: apps,
+      sites,
       account: appsAccount ? { uid: appsAccount.id, gid: appsAccount.gid, home: config.apps.home } : null,
     }),
     allowLocalRepos: config.deploy.allowLocalRepos,

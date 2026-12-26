@@ -55,6 +55,10 @@ export function createDispatcher(d: AgentDeps) {
     return d.root;
   };
 
+  const notDeploying = (site: string) => {
+    if (d.deploys.isRunning(`site:${site}`)) throw new AgentError('busy', 'This site is being deployed. Try again when it has finished.');
+  };
+
   const dispatch = async function (req: AgentRequest): Promise<unknown> {
     switch (req.action) {
       case 'agent.info': {
@@ -104,6 +108,9 @@ export function createDispatcher(d: AgentDeps) {
       case 'deploy.run':
         d.log.info('deploy', { name: req.params.spec.name, type: req.params.source.type });
         return d.deploys.start(req.params, (fn) => lock.run(fn));
+      case 'deploy.site':
+        d.log.info('deploy', { site: req.params.site.name, type: req.params.source.type });
+        return d.deploys.startSite(req.params, (fn) => lock.run(fn));
       case 'deploy.job':
         return d.deploys.job(req.params.id);
       case 'deploy.releases':
@@ -117,11 +124,15 @@ export function createDispatcher(d: AgentDeps) {
       case 'site.apply': {
         const { spec } = req.params;
         d.log.info('site apply', { name: spec.name, type: spec.type, domains: spec.domains });
+        notDeploying(spec.name);
         return lock.run(() => d.sites.apply(spec));
       }
       case 'site.remove': {
         d.log.info('site remove', { name: req.params.name, deleteCertificate: req.params.deleteCertificate });
-        return lock.run(() => d.sites.remove(req.params.name, req.params.deleteCertificate));
+        notDeploying(req.params.name);
+        const removed = await lock.run(() => d.sites.remove(req.params.name, req.params.deleteCertificate));
+        await d.deploys.removeApp(`site:${req.params.name}`).catch((e: unknown) => d.log.warn('could not delete releases', { site: req.params.name, error: e as Error }));
+        return removed;
       }
       case 'site.states':
         return req.params.specs.map((s) => d.sites.siteState(s.name, s));
@@ -130,6 +141,7 @@ export function createDispatcher(d: AgentDeps) {
       case 'cert.issue': {
         const { spec, email } = req.params;
         d.log.info('certificate issue', { name: spec.name, domains: spec.domains });
+        notDeploying(spec.name);
         return lock.run(async () => {
           const certificate = await d.sites.issue(spec, email);
           // Re-render the site so it starts serving HTTPS with the new certificate.

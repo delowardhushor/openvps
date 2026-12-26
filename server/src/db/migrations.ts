@@ -187,4 +187,13 @@ export const migrations: Migration[] = [
       CREATE INDEX deployments_app ON deployments(app, id);
     `,
   },
+  {
+    version: 7,
+    name: 'site-deployments',
+    // app_deploys and deployments also hold static sites, under the name "site:<name>".
+    sql: `
+      ALTER TABLE app_deploys ADD COLUMN env_sealed TEXT;       -- sealed JSON of a site's build variables
+      ALTER TABLE app_deploys ADD COLUMN deployed_at INTEGER;   -- last successful deployment
+    `,
+  },
 ];

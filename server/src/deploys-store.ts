@@ -1,15 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import type { Db } from './db/index.ts';
 import type { SecretBox } from './secretbox.ts';
-import type { BuildSettings, DeployStatus } from './agent/deploy-spec.ts';
+import type { BuildSettings, DeployStatus, SiteBuildSettings } from './agent/deploy-spec.ts';
 import { generateDeployKey } from './ssh-key.ts';
 
 export interface DeployConfig {
+  /** An application's name, or "site:<name>". */
   app: string;
-  settings: BuildSettings;
+  /** SiteBuildSettings for a site, BuildSettings for an application. */
+  settings: BuildSettings | SiteBuildSettings;
   publicKey: string;
   hookId: string;
   auto: boolean;
+  deployedAt: number | null;
 }
 
 export type DeployTrigger = 'manual' | 'webhook' | 'rollback';
@@ -37,6 +40,8 @@ interface ConfigRow {
   hook_id: string;
   secret_sealed: string;
   auto: number;
+  env_sealed: string | null;
+  deployed_at: number | null;
 }
 
 interface RunRow {
@@ -89,10 +94,11 @@ export class DeploysStore {
   private toConfig(r: ConfigRow): DeployConfig {
     return {
       app: r.app,
-      settings: JSON.parse(r.settings) as BuildSettings,
+      settings: JSON.parse(r.settings) as BuildSettings | SiteBuildSettings,
       publicKey: r.public_key,
       hookId: r.hook_id,
       auto: r.auto === 1,
+      deployedAt: r.deployed_at,
     };
   }
 
@@ -107,7 +113,7 @@ export class DeploysStore {
   }
 
   /** Create or change the settings. The deploy key and webhook address are made once. */
-  save(app: string, settings: BuildSettings, auto: boolean): DeployConfig {
+  save(app: string, settings: BuildSettings | SiteBuildSettings, auto: boolean): DeployConfig {
     const now = Date.now();
     if (this.row(app)) {
       this.db.prepare('UPDATE app_deploys SET settings = ?, auto = ?, updated_at = ? WHERE app = ?').run(JSON.stringify(settings), auto ? 1 : 0, now, app);
@@ -131,6 +137,20 @@ export class DeploysStore {
         );
     }
     return this.get(app)!;
+  }
+
+  /** A site's build variables. Decrypted only to hand to the agent; never returned by the API. */
+  env(app: string): Record<string, string> {
+    const sealed = this.row(app)?.env_sealed;
+    return sealed ? this.box.openJson<Record<string, string>>(sealed) : {};
+  }
+
+  setEnv(app: string, env: Record<string, string>): void {
+    this.db.prepare('UPDATE app_deploys SET env_sealed = ? WHERE app = ?').run(this.box.sealJson(env), app);
+  }
+
+  markDeployed(app: string): void {
+    this.db.prepare('UPDATE app_deploys SET deployed_at = ? WHERE app = ?').run(Date.now(), app);
   }
 
   privateKey(app: string): string {

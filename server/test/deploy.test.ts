@@ -190,3 +190,135 @@ describe('Git deployments', () => {
     assert.ok(!existsSync(join(deployDir, 'shop')));
   });
 });
+
+describe('static and single-page sites from Git', () => {
+  let fx: AgentFixture;
+  let srv: TestServer;
+  let c: Client;
+  let repo: string;
+  let siteDir: string;
+  /** Stands in for Nginx: remembers what was written and can be told to refuse. */
+  const nginx = { configs: new Map<string, string>(), applies: 0, broken: false };
+
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const page = (text: string) => {
+    writeFileSync(join(repo, 'build.js'), `const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/index.html', ${JSON.stringify(text)} + ' ' + process.env.VITE_API_URL)`);
+    git('add', '-A');
+    git('commit', '-m', text);
+  };
+  const settings = (over: Record<string, unknown> = {}) => ({ repo, branch: 'main', install: true, scripts: ['build'], output: 'dist', runtime: process.execPath, ...over });
+  const spec = { name: 'blog', domains: ['blog.example.com'], type: 'spa', upstreamPort: null, root: null, https: false, forceHttps: false, hsts: false, maxBodyMb: 25 };
+  const served = () => readFileSync(join(siteDir, 'current', 'dist', 'index.html'), 'utf8');
+
+  async function finished(count: number) {
+    for (let i = 0; i < 400; i++) {
+      const s = (await c.get('/api/sites/blog/deploy')).json;
+      if (s.deployments.length >= count && s.deployments.every((d: any) => d.status !== 'running')) {
+        const d = (await c.get(`/api/sites/blog/deployments/${s.deployments[0].id}`)).json;
+        return { ...d.deployment, log: d.log as string, releases: s.releases };
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('deployment did not finish');
+  }
+  const deploy = async (count: number) => {
+    const r = await c.post('/api/sites/blog/deploy/run');
+    assert.equal(r.status, 200, r.text);
+    return finished(count);
+  };
+
+  before(async () => {
+    fx = await startAgentFixture({
+      deploy: true,
+      buildSites: () =>
+        ({
+          readSiteConfig: (name: string) => nginx.configs.get(name) ?? null,
+          apply: async (s: { name: string; root: string }) => {
+            nginx.applies++;
+            if (nginx.broken) throw new Error('nginx says no');
+            nginx.configs.set(s.name, `root ${s.root};`);
+            return { state: null, warnings: [], reload: 'ok' };
+          },
+          remove: async (name: string) => (nginx.configs.delete(name), { reload: 'ok', certificateDeleted: false }),
+        }) as never,
+    });
+    siteDir = join(fx.appsRoot, '_deploy', '_sites', 'blog');
+    repo = join(fx.dir, 'site-repo');
+    mkdirSync(repo);
+    git('init', '-b', 'main');
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'blog', version: '1.0.0', scripts: { build: 'node build.js' } }));
+    page('one');
+    srv = await startTestServer({ agent: { socket: fx.socket }, deploy: { dir: join(fx.appsRoot, '_deploy'), allowLocalRepos: true } });
+    c = new Client(srv.url);
+    assert.equal((await c.post('/api/setup', { setupToken: srv.setupToken, username: 'admin', password: GOOD_PASSWORD })).status, 200);
+  });
+  after(async () => {
+    await srv.close();
+    await fx.close();
+  });
+
+  test('a new site waits for its first build before Nginx is touched', async () => {
+    const r = await c.post('/api/sites', { spec, git: settings(), env: { VITE_API_URL: 'https://api.example.com' } });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.site.spec.root, join(siteDir, 'current', 'dist'));
+    assert.equal(nginx.applies, 0);
+    const s = (await c.get('/api/sites/blog/deploy')).json;
+    assert.deepEqual(s.config.envKeys, ['VITE_API_URL']);
+    assert.ok(!JSON.stringify(s).includes('api.example.com'), 'values are not returned');
+    assert.equal((await c.post('/api/sites/blog/certificate', {})).status, 409);
+    assert.equal((await c.req('DELETE', '/api/sites/blog/deploy')).status, 409);
+  });
+
+  test('builds, publishes and writes the Nginx site once', async () => {
+    let d = await deploy(1);
+    assert.equal(d.status, 'succeeded', d.log);
+    assert.equal(served(), 'one https://api.example.com');
+    assert.equal(nginx.configs.get('blog'), `root ${join(siteDir, 'current', 'dist')};`);
+    page('two');
+    d = await deploy(2);
+    assert.equal(d.status, 'succeeded', d.log);
+    assert.equal(served(), 'two https://api.example.com');
+    assert.equal(nginx.applies, 1, 'later releases only move the link');
+  });
+
+  test('a build without index.html keeps the old site', async () => {
+    writeFileSync(join(repo, 'build.js'), 'console.log("forgot to write anything")');
+    git('commit', '-am', 'empty');
+    const d = await deploy(3);
+    assert.equal(d.status, 'failed');
+    assert.match(d.message, /no index\.html in dist/);
+    assert.match(served(), /two/);
+    assert.equal(d.releases.length, 2);
+  });
+
+  test('rolls back, takes new build variables, and undoes a switch Nginx rejects', async () => {
+    const older = (await c.get('/api/sites/blog/deploy')).json.releases.find((r: any) => !r.current);
+    assert.equal((await c.post('/api/sites/blog/deploy/rollback', { release: older.id })).status, 200);
+    assert.equal((await finished(4)).status, 'succeeded');
+    assert.match(served(), /one/);
+
+    page('three');
+    const save = await c.req('PUT', '/api/sites/blog/deploy', { settings: settings(), auto: true, env: { set: { VITE_API_URL: 'https://new.example.com' }, unset: [] } });
+    assert.equal(save.status, 200, save.text);
+    // Make Nginx need rewriting, and refuse it.
+    nginx.configs.delete('blog');
+    nginx.broken = true;
+    let d = await deploy(5);
+    assert.equal(d.status, 'rolled_back', d.log);
+    assert.match(served(), /one/);
+    nginx.broken = false;
+    d = await deploy(6);
+    assert.equal(d.status, 'succeeded', d.log);
+    assert.equal(served(), 'three https://new.example.com');
+  });
+
+  test('refuses other site types, and deleting the site removes its releases', async () => {
+    assert.equal((await c.post('/api/sites', { spec: { ...spec, name: 'p', type: 'proxy', upstreamPort: 3000 }, git: settings() })).status, 400);
+    assert.equal((await c.post('/api/sites', { spec: { ...spec, name: 'q' }, git: settings({ output: '../etc' }) })).json.error.field, 'output');
+    const r = await c.req('DELETE', '/api/sites/blog');
+    assert.equal(r.status, 200, r.text);
+    assert.ok(!existsSync(siteDir));
+    assert.equal((await c.get('/api/sites/blog/deploy')).status, 404);
+  });
+});

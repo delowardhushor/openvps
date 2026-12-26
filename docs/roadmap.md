@@ -22,8 +22,9 @@ agent with a narrow, audited action set.
 scripts, release folders, health check, rollback, history, push webhooks), a
 [web terminal](terminal.md) as `ovapps`, and an allowed-IP list for the panel.
 
-**Still open**: building React/static sites into their site folder, monorepo subfolders,
-zero-downtime switching.
+**v0.8 ✅**: Git deployments for React and static sites.
+
+**Still open**: monorepo subfolders, zero-downtime switching for apps.
 
 **Exit criteria:** a user can deploy and manage a Node.js application through the interface.
 

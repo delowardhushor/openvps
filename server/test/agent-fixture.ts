@@ -96,11 +96,11 @@ export async function startAgentFixture(opts: { manageRoot?: boolean; withRoot?:
   config.deploy.dir = join(appsRoot, '_deploy');
   config.deploy.allowLocalRepos = !!opts.deploy;
   let deps = buildAgent(config, silentLogger);
-  if (opts.deploy) {
-    deps.deploys = buildDeploys(config, silentLogger, { manager: deps.manager, runtimes: deps.runtimes, target: deps.apps, account: null, settleMs: 100 });
-  }
   if (opts.sites) deps = { ...deps, sites: sitesFixture(dir, config) };
   if (opts.buildSites) deps = { ...deps, sites: opts.buildSites(config) };
+  if (opts.deploy) {
+    deps.deploys = buildDeploys(config, silentLogger, { manager: deps.manager, runtimes: deps.runtimes, target: deps.apps, sites: deps.sites, account: null, settleMs: 100 });
+  }
   const server = await listenAgent(socket, null, createDispatcher(deps), silentLogger);
   return {
     dir,

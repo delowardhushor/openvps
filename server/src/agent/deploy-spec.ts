@@ -3,6 +3,7 @@
  * good error messages; the agent validates again because it is the privilege boundary.
  */
 import { APP_NAME, SpecError } from './spec.ts';
+import { SITE_NAME } from './sites-spec.ts';
 
 export interface GitSource {
   repo: string;
@@ -22,6 +23,30 @@ export interface BuildSettings extends GitSource {
   /** package.json scripts run after installing, in order. */
   scripts: string[];
   health: HealthCheck;
+}
+
+/** How a static or single-page site is built from Git. There is no process: Nginx serves the files. */
+export interface SiteBuildSettings extends GitSource {
+  install: boolean;
+  scripts: string[];
+  /** Folder in the repository that holds index.html after the build; "" = the repository itself. */
+  output: string;
+  /** Node.js used to build. */
+  runtime: string;
+}
+
+/** What is being deployed: an application's name, or "site:<name>". */
+export function parseTarget(v: unknown): string {
+  if (typeof v === 'string' && (v.startsWith('site:') ? SITE_NAME.test(v.slice(5)) : APP_NAME.test(v))) return v;
+  throw new SpecError('name', 'Invalid name.');
+}
+
+export function parseOutput(v: unknown): string {
+  const text = typeof v === 'string' ? v.trim().replace(/^(\.\/)+/, '').replace(/\/+$/, '') : null;
+  if (text === null || text.length > 100 || (text !== '' && !text.split('/').every((part) => /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(part)))) {
+    throw new SpecError('output', 'Output folder must be a folder inside the repository, such as dist or build.');
+  }
+  return text;
 }
 
 export const RELEASE_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
@@ -72,17 +97,35 @@ export function parseHealth(input: unknown): HealthCheck {
   return { port: port as number | null, path };
 }
 
-export function parseBuildSettings(input: unknown, allowLocal = false): BuildSettings {
-  if (!isObj(input)) throw new SpecError('git', 'Expected an object.');
-  const scripts = input.scripts ?? [];
+function parseScripts(input: unknown): string[] {
+  const scripts = input ?? [];
   if (!Array.isArray(scripts) || scripts.length > 5 || !scripts.every((s) => typeof s === 'string' && NPM_SCRIPT.test(s))) {
     throw new SpecError('scripts', 'Build steps must be up to 5 package.json script names, such as "build".');
   }
+  return scripts as string[];
+}
+
+export function parseSiteBuildSettings(input: unknown, allowLocal = false): SiteBuildSettings {
+  if (!isObj(input)) throw new SpecError('git', 'Expected an object.');
+  const runtime = input.runtime;
+  if (typeof runtime !== 'string' || !/^\/[A-Za-z0-9._/-]{1,200}$/.test(runtime)) throw new SpecError('runtime', 'Choose the Node.js to build with.');
   return {
     repo: parseRepo(input.repo, allowLocal),
     branch: parseBranch(input.branch),
     install: input.install !== false,
-    scripts: scripts as string[],
+    scripts: parseScripts(input.scripts),
+    output: parseOutput(input.output ?? ''),
+    runtime,
+  };
+}
+
+export function parseBuildSettings(input: unknown, allowLocal = false): BuildSettings {
+  if (!isObj(input)) throw new SpecError('git', 'Expected an object.');
+  return {
+    repo: parseRepo(input.repo, allowLocal),
+    branch: parseBranch(input.branch),
+    install: input.install !== false,
+    scripts: parseScripts(input.scripts),
     health: parseHealth(input.health),
   };
 }
